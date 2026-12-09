@@ -1,16 +1,20 @@
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
 
 /// Overlay window title — also used to exclude the overlays from live screen
-/// capture, so keep it in sync with anything that matches on it.
+/// capture on macOS, so keep it in sync with anything that matches on it.
 pub const OVERLAY_TITLE: &str = "holedeep break";
 
 /// One borderless, always-on-top overlay per monitor. Windows are created on
 /// the main thread (a macOS requirement) and paired with screenshots by the
-/// same sorted-by-position index used in capture_all.
+/// same sorted-by-position index used in `capture::capture_all` and the live
+/// capture session.
 pub fn spawn_overlays(app: &AppHandle) {
     let app = app.clone();
     let _ = app.clone().run_on_main_thread(move || {
         let mut monitors = app.available_monitors().unwrap_or_default();
+        // Canonical ordering — must match capture_all's sort exactly, or the
+        // overlay index would no longer identify the same monitor as the
+        // screenshot and live frame at that index.
         monitors.sort_by_key(|m| (m.position().x, m.position().y));
         for (i, m) in monitors.iter().enumerate() {
             let label = format!("overlay-{i}");
@@ -38,10 +42,34 @@ pub fn spawn_overlays(app: &AppHandle) {
             let _ = win.set_size(PhysicalSize::new(m.size().width, m.size().height));
             #[cfg(target_os = "macos")]
             cover_shell(&win);
+            #[cfg(target_os = "windows")]
+            exclude_from_capture(&win);
             let _ = win.show();
             let _ = win.set_focus();
         }
     });
+}
+
+/// Hide an overlay from all screen capture APIs on Windows (both the GDI
+/// BitBlt path xcap uses for the frozen shot and the Graphics Capture path
+/// windows-capture uses for the live stream). Without this the overlay would
+/// film itself: every frame contains the previous overlay, which feedbacks into
+/// a smeared/recursive image instead of the underlying desktop. This is the
+/// Windows counterpart of the macOS excluded-targets filter in `live.rs`.
+#[cfg(target_os = "windows")]
+fn exclude_from_capture(win: &tauri::WebviewWindow) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE,
+    };
+
+    let Ok(hwnd) = win.hwnd() else {
+        return;
+    };
+    unsafe {
+        if let Err(e) = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) {
+            eprintln!("holedeep: could not exclude overlay from capture: {e}");
+        }
+    }
 }
 
 /// Lift an overlay above the macOS menu bar and Dock so the hole covers the

@@ -94,8 +94,10 @@ fn tick(app: &AppHandle) {
 }
 
 /// Transition into a break: capture the desktop first (the overlays must not
-/// be on screen yet) for the instant frozen frame, then swallow every monitor
-/// and start the live streams that replace it.
+/// be on screen yet) for the instant frozen frame, then start the live streams
+/// and swallow every monitor with an overlay. The live session is published
+/// before the overlay windows load, so an overlay's pairing cross-check against
+/// `live_monitor_ids` always sees the canonical id list.
 pub fn start_break(app: &AppHandle, secs_override: Option<u32>) {
     let display_ids = crate::capture::capture_all(app);
     {
@@ -106,16 +108,22 @@ pub fn start_break(app: &AppHandle, secs_override: Option<u32>) {
         t.remaining = t.total;
         t.running = true;
     }
+    crate::live::start(app, display_ids.clone());
     crate::overlay::spawn_overlays(app);
-    crate::live::start(app, display_ids);
     // Focus is over for now — lift the distraction block during the break.
     crate::blocker::deactivate(app);
     emit_state(app);
 }
 
 pub fn end_break(app: &AppHandle) {
+    // Stop live capture first (joining its threads) while the overlays are
+    // still up, then close the windows, then drop the ~30 MB/monitor frozen
+    // shots. Every acquisition in start_break has a matching release here, and
+    // the same sequence runs whether the break ends naturally, is skipped or
+    // is reset — so a new break always rebuilds from a clean slate.
     crate::live::stop(app);
     crate::overlay::close_overlays(app);
+    crate::capture::clear(app);
     {
         let state = app.state::<TimerState>();
         let mut t = state.lock().unwrap();
@@ -124,8 +132,6 @@ pub fn end_break(app: &AppHandle) {
         t.remaining = t.work_secs;
         t.running = true;
     }
-    // The captured frames are ~30 MB per monitor; drop them once the hole is gone.
-    crate::capture::clear(app);
     // Back to focus — re-engage the distraction block.
     crate::blocker::activate(app);
     emit_state(app);

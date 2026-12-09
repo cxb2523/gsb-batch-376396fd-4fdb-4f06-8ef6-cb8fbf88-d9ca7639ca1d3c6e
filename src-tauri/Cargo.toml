@@ -32,3 +32,14 @@ objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSString", "NSArray", "NSEnumerator"] }
 objc2-app-kit = { version = "0.3", features = ["NSWorkspace", "NSRunningApplication", "NSWindow", "NSResponder"] }
 
+# scap 0.0.8 was written against the windows-capture 1.4 API (Capture
+# Context, as_nopadding_buffer, the 6-arg Settings::new). 1.3.6 lacks those
+# items and 1.5 changed Settings::new to require extra arguments, so both fail
+# to compile its engine. Pin the 1.4 line explicitly.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-capture = "=1.4.4"
+# Same windows-crate major as tauri 2.11, so HWND types are identical and no
+# duplicate windows crate is pulled in. Used to mark overlays
+# WDA_EXCLUDEFROMCAPTURE so they never appear in their own capture.
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+

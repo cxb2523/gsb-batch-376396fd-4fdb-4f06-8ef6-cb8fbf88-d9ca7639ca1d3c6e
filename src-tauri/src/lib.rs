@@ -49,6 +49,9 @@ fn pause_timer(app: AppHandle) {
 
 #[tauri::command]
 fn reset_timer(app: AppHandle) {
+    // Same full teardown as end_break: stop+join capture threads, close the
+    // overlay windows, release the frozen shots and lift the blocker, so no
+    // resource survives a reset even if it lands mid-break.
     live::stop(&app);
     overlay::close_overlays(&app);
     capture::clear(&app);
@@ -199,7 +202,10 @@ pub fn run() {
             permissions::open_screen_settings,
             permissions::restart_app,
             capture::get_screenshot,
-            live::get_frame
+            capture::screenshot_count,
+            live::get_frame,
+            live::live_monitor_ids,
+            live::live_thread_count
         ])
         .setup(|app| {
             let cfg = config::load(app.handle());
