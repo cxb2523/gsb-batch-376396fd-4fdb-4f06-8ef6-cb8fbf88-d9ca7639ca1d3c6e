@@ -41,6 +41,7 @@
     "dev:pet": "npm run build && electron desktop-pet/dev.cjs",
     "build": "npm run typecheck && vite build",
     "generate:icon": "node scripts/generate-app-icon.cjs",
+    "test:icon:assets": "node scripts/test-app-icon-generator.cjs",
     "prepare:electron-runtime": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/prepare-electron-runtime.ps1",
     "package:win": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-win.ps1",
     "package:portable": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/make-portable.ps1",
@@ -64,7 +65,7 @@
     "test:widget-model": "node scripts/test-widget-model.cjs",
     "test:snapshots": "node scripts/test-workspace-snapshots.cjs",
     "test:snapshots:integration": "node scripts/test-workspace-snapshot-integration.cjs",
-    "test:icon": "npm run generate:icon && node scripts/test-electron-icon.cjs",
+    "test:icon": "npm run generate:icon && node scripts/test-app-icon-generator.cjs && node scripts/test-electron-icon.cjs",
     "test:icon:packaged": "node scripts/test-electron-icon.cjs out/eDesktop-win32-x64/eDesktop.exe",
     "test:safe-console": "node scripts/test-safe-console.cjs",
     "test:safe-console:electron": "node scripts/test-electron-safe-console.cjs"
