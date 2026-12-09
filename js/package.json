@@ -42,7 +42,8 @@
     "lint": "oxlint src/ tests/ && oxfmt --check \"src/**/*.js\" \"tests/**/*.js\"",
     "preinstall": "npx only-allow pnpm",
     "prepublishOnly": "pnpm run build",
-    "test": "jest --coverage --collectCoverageFrom=src/*.{js}"
+    "test": "jest --coverage --collectCoverageFrom=src/*.{js}",
+    "probe": "node scripts/export-probe.mjs"
   },
   "dependencies": {
     "@finos/perspective": "^3.8.0",
@@ -51,9 +52,12 @@
     "@finos/perspective-viewer-datagrid": "^3.8.0",
     "@jupyterlab/application": "^4.6.6",
     "@jupyterlab/apputils": "^4.7.6",
+    "@jupyterlab/coreutils": "^6.6.6",
+    "@jupyterlab/docregistry": "^4.6.6",
     "@jupyterlab/notebook": "^4.6.6",
     "@jupyterlab/services": "^7.6.6",
     "@lumino/disposable": "^2.1.6",
+    "@lumino/widgets": "^2.9.0",
     "parquet-wasm": "0.9.0"
   },
   "devDependencies": {

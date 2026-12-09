@@ -1,0 +1,655 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>perspective-parquet export probe</title>
+    <link rel="stylesheet" href="/node_modules/@finos/perspective-viewer/dist/css/themes.css" />
+    <link rel="stylesheet" href="/node_modules/@finos/perspective-viewer-datagrid/dist/css/perspective-viewer-datagrid.css" />
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #ffffff;
+      }
+      #probe-stage {
+        position: fixed;
+        inset: 0;
+      }
+      /* The probe drives an explicit viewport; make the custom elements fill it
+         even if the host application CSS is absent. */
+      perspective-viewer {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+      }
+      perspective-viewer-datagrid {
+        position: absolute;
+        inset: 0;
+      }
+      regular-table {
+        display: block;
+      }
+      #probe-error {
+        position: fixed;
+        left: 8px;
+        bottom: 8px;
+        right: 8px;
+        max-height: 40%;
+        overflow: auto;
+        background: #fff0f0;
+        color: #b00020;
+        border: 1px solid #b00020;
+        padding: 8px;
+        font: 12px/1.4 monospace;
+        white-space: pre-wrap;
+        z-index: 9999;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="probe-stage"></div>
+    <div id="probe-error" hidden></div>
+    <script type="module">
+      import * as psp from "/node_modules/@finos/perspective/dist/cdn/perspective.js";
+      import "/node_modules/@finos/perspective-viewer/dist/cdn/perspective-viewer.js";
+      await import("/node_modules/@finos/perspective-viewer-datagrid/dist/cdn/perspective-viewer-datagrid.js");
+      import {captureGridSnapshot} from "/src/export_snapshot.js";
+      import {renderSnapshotToCanvas} from "/src/export_render.js";
+      import {ImageExportManager} from "/src/export_image.js";
+
+      const errorBox = document.getElementById("probe-error");
+      function showError(err) {
+        errorBox.hidden = false;
+        errorBox.textContent += `${new Date().toISOString()} ${err && err.stack ? err.stack : String(err)}\n`;
+      }
+      window.addEventListener("unhandledrejection", (e) => showError(e.reason));
+      window.addEventListener("error", (e) => showError(e.error || e.message));
+
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const raf = () => new Promise((r) => requestAnimationFrame(() => r()));
+
+      function deepFind(root, selector) {
+        if (!root) return null;
+        const direct = root.querySelector ? root.querySelector(selector) : null;
+        if (direct) return direct;
+        if (root.shadowRoot) {
+          const found = deepFind(root.shadowRoot, selector);
+          if (found) return found;
+        }
+        if (root.querySelectorAll) {
+          for (const node of root.querySelectorAll("*")) {
+            if (node.shadowRoot) {
+              const found = deepFind(node.shadowRoot, selector);
+              if (found) return found;
+            }
+          }
+        }
+        return null;
+      }
+
+      function makeRows(n) {
+        const categories = ["Alpha", "Beta", "Gamma", "Delta"];
+        const rows = new Array(n);
+        for (let i = 0; i < n; i += 1) {
+          rows[i] = {
+            id: i + 1,
+            name: `Record-${i + 1}`,
+            category: categories[i % categories.length],
+            value: Math.round(((i * 37) % 100000) + (i % 7) * 0.25 * 100) / 100,
+            active: i % 2 === 0,
+          };
+        }
+        return rows;
+      }
+
+      let server = null;
+      let viewer = null;
+      let table = null;
+      let manager = null;
+      let lastSnapshot = null;
+      let lastExportDataUrl = null;
+
+      async function waitForGrid(timeoutMs = 90000) {
+        const started = performance.now();
+        let lastCount = -1;
+        let stableSince = 0;
+        while (performance.now() - started < timeoutMs) {
+          const rt = deepFind(viewer, "regular-table");
+          const bodyRows = rt ? rt.querySelectorAll("tbody tr:not(.rt-autosize)").length : 0;
+          if (rt && bodyRows > 0) {
+            if (bodyRows === lastCount) {
+              if (!stableSince) stableSince = performance.now();
+              if (performance.now() - stableSince > 250) {
+                await raf();
+                await raf();
+                await sleep(120);
+                return rt;
+              }
+            } else {
+              stableSince = 0;
+              lastCount = bodyRows;
+            }
+          }
+          await sleep(120);
+        }
+        const rt = deepFind(viewer, "regular-table");
+        throw new Error(`grid did not render in ${timeoutMs}ms; rt=${!!rt} rows=${rt ? rt.querySelectorAll("tbody tr").length : 0}`);
+      }
+
+      async function setup(options = {}) {
+        const rows = makeRows(options.rows ?? 240);
+        const theme = options.theme || "Pro Light";
+        document.getElementById("probe-stage").innerHTML = "";
+        viewer = document.createElement("perspective-viewer");
+        viewer.setAttribute("theme", theme);
+        if (options.selectable) viewer.setAttribute("selectable", "");
+        document.getElementById("probe-stage").appendChild(viewer);
+
+        await psp.init_server(fetch("/node_modules/@finos/perspective/dist/wasm/perspective-server.wasm"));
+        server = await psp.worker();
+        table = server.table(rows);
+        await viewer.load(table);
+        await customElements.whenDefined("perspective-viewer");
+
+        const config = {
+          theme,
+          columns: ["id", "name", "category", "value", "active"],
+        };
+        if (options.sort) config.sort = options.sort;
+        const filterSpec = options.filter || options.filters;
+        if (filterSpec) config.filter = filterSpec;
+        await viewer.restore(config);
+        await waitForGrid();
+
+        if (options.scrollTop) {
+          const rt = deepFind(viewer, "regular-table");
+          rt.scrollTop = options.scrollTop;
+          rt.scrollLeft = options.scrollLeft || 0;
+          rt.dispatchEvent(new Event("scroll", {bubbles: true}));
+          await raf();
+          await sleep(150);
+        }
+
+        if (options.selectRow) {
+          const rt = deepFind(viewer, "regular-table");
+          const target =
+            rt.querySelector("tbody tr:not(.rt-autosize) th") ||
+            rt.querySelector("tbody tr:nth-child(2) td:nth-child(2)") ||
+            rt.querySelector("tbody tr td");
+          if (target) {
+            const r = target.getBoundingClientRect();
+            const cx = r.left + r.width / 2;
+            const cy = r.top + r.height / 2;
+            const fire = (type, Ctor) => {
+              target.dispatchEvent(
+                new Ctor(type, {bubbles: true, cancelable: true, composed: true, view: window, clientX: cx, clientY: cy, button: 0}),
+              );
+            };
+            fire("pointerdown", PointerEvent);
+            fire("mousedown", MouseEvent);
+            fire("pointerup", PointerEvent);
+            fire("mouseup", MouseEvent);
+            fire("click", MouseEvent);
+            await sleep(250);
+            await raf();
+          }
+        }
+
+        manager = new ImageExportManager({});
+        const rt = deepFind(viewer, "regular-table");
+        const rect = rt.getBoundingClientRect();
+        return {
+          rows: rows.length,
+          theme,
+          viewerDefined: !!customElements.get("perspective-viewer"),
+          gridRect: {
+            x: rect.left,
+            y: rect.top,
+            width: rt.clientWidth || rect.width,
+            height: rt.clientHeight || rect.height,
+            borderWidth: rect.width - rt.clientWidth,
+          },
+          bodyRows: rt.querySelectorAll("tbody tr:not(.rt-autosize)").length,
+          selectedRows: rt.querySelectorAll(".psp-row-selected, .psp-select-region").length,
+          selectedClasses: Array.from(rt.querySelectorAll(".psp-row-selected, .psp-select-region")).slice(0, 5).map((el) => el.className),
+          hasShadow: !!viewer.shadowRoot,
+          viewerTag: viewer.tagName,
+        };
+      }
+
+      function currentClip() {
+        const rt = deepFind(viewer, "regular-table");
+        const rect = rt.getBoundingClientRect();
+        return {
+          x: Math.round(rect.left),
+          y: Math.round(rect.top),
+          width: Math.round(rt.clientWidth || rect.width),
+          height: Math.round(rt.clientHeight || rect.height),
+        };
+      }
+
+      async function captureVisible(options = {}) {
+        const snapshot = captureGridSnapshot(viewer, {theme: options.theme});
+        lastSnapshot = snapshot;
+        const canvas = document.createElement("canvas");
+        const info = await renderSnapshotToCanvas(snapshot, canvas, {
+          pixelRatio: options.pixelRatio ?? 1,
+          chunkBands: options.chunkBands || 8,
+        });
+        lastExportDataUrl = canvas.toDataURL("image/png");
+        const ctx = canvas.getContext("2d");
+        const sample = (x, y) => {
+          const d = ctx.getImageData(x, y, 1, 1).data;
+          return [d[0], d[1], d[2], d[3]];
+        };
+        return {
+          clip: currentClip(),
+          exportWidth: canvas.width,
+          exportHeight: canvas.height,
+          renderInfo: info,
+          dataUrl: lastExportDataUrl,
+          summary: {
+            theme: snapshot.theme.name,
+            surface: snapshot.theme.surface,
+            bands: snapshot.bands.length,
+            bodyRows: snapshot.stats.visibleBodyRows,
+            cells: snapshot.stats.visibleCells,
+            cornerLight: sample(2, 2),
+            cornerCenter: sample(Math.floor(canvas.width / 2), 2),
+            firstText: snapshot.bands[0]?.cells.map((c) => c.text),
+            firstBodyTexts: snapshot.bands.filter((b) => b.kind === "body")[0]?.cells.map((c) => c.text),
+          },
+        };
+      }
+
+      function loadImage(url) {
+        return new Promise((resolve, reject) => {
+          const img = new Image();
+          img.onload = () => resolve(img);
+          img.onerror = () => reject(new Error(`failed to load image ${url.slice(0, 80)}`));
+          img.src = url;
+        });
+      }
+
+      async function compareUrls(referenceUrl, exportDataUrlOrUrl, width, height) {
+        const refImg = await loadImage(referenceUrl);
+        const expImg = exportDataUrlOrUrl.startsWith("data:")
+          ? await loadImage(exportDataUrlOrUrl)
+          : await loadImage(exportDataUrlOrUrl);
+        const rc = document.createElement("canvas");
+        rc.width = width;
+        rc.height = height;
+        const ec = document.createElement("canvas");
+        ec.width = width;
+        ec.height = height;
+        const rctx = rc.getContext("2d");
+        const ectx = ec.getContext("2d");
+        rctx.drawImage(refImg, 0, 0, width, height);
+        ectx.drawImage(expImg, 0, 0, width, height);
+        const rd = rctx.getImageData(0, 0, width, height).data;
+        const ed = ectx.getImageData(0, 0, width, height).data;
+        let sumAbs = 0;
+        let diff24 = 0;
+        let diff60 = 0;
+        let maxDiff = 0;
+        let n = 0;
+        let transparentMismatch = 0;
+        for (let i = 0; i < rd.length; i += 4) {
+          const dr = Math.abs(rd[i] - ed[i]);
+          const dg = Math.abs(rd[i + 1] - ed[i + 1]);
+          const db = Math.abs(rd[i + 2] - ed[i + 2]);
+          const da = Math.abs(rd[i + 3] - ed[i + 3]);
+          const d = Math.max(dr, dg, db, da);
+          sumAbs += (dr + dg + db) / 3;
+          if (d > 24) diff24 += 1;
+          if (d > 60) diff60 += 1;
+          if (d > maxDiff) maxDiff = d;
+          if (Math.abs(rd[i + 3] - ed[i + 3]) > 10) transparentMismatch += 1;
+          n += 1;
+        }
+        // Build a visualization: red = strong mismatch.
+        const diffCanvas = document.createElement("canvas");
+        diffCanvas.width = width;
+        diffCanvas.height = height;
+        const dctx = diffCanvas.getContext("2d");
+        const out = dctx.createImageData(width, height);
+        for (let i = 0; i < rd.length; i += 4) {
+          const d = Math.max(Math.abs(rd[i] - ed[i]), Math.abs(rd[i + 1] - ed[i + 1]), Math.abs(rd[i + 2] - ed[i + 2]));
+          out.data[i] = 255;
+          out.data[i + 1] = Math.max(0, 255 - d * 4);
+          out.data[i + 2] = Math.max(0, 255 - d * 4);
+          out.data[i + 3] = d > 24 ? 255 : 0;
+        }
+        dctx.putImageData(out, 0, 0);
+        return {
+          width,
+          height,
+          meanAbsDiff: Number((sumAbs / n).toFixed(3)),
+          pctDiff24: Number(((diff24 / n) * 100).toFixed(2)),
+          pctDiff60: Number(((diff60 / n) * 100).toFixed(2)),
+          maxDiff,
+          transparentMismatchPct: Number(((transparentMismatch / n) * 100).toFixed(2)),
+          diffDataUrl: diffCanvas.toDataURL("image/png"),
+          refCorner: [rd[0], rd[1], rd[2], rd[3]],
+          expCorner: [ed[0], ed[1], ed[2], ed[3]],
+        };
+      }
+
+      async function switchTheme(theme) {
+        viewer.setAttribute("theme", theme);
+        try {
+          if ("theme" in viewer) viewer.theme = theme;
+        } catch {
+          // attribute is the source for the theme stylesheet variables
+        }
+        await raf();
+        await sleep(350);
+        await raf();
+        return captureVisible({theme});
+      }
+
+      function mutateAfterTrigger() {
+        // Mutate the live grid exactly like a late edit / theme switch would.
+        const rt = deepFind(viewer, "regular-table");
+        const firstCell = rt.querySelector("tbody tr:not(.rt-autosize) td span.rt-cell-clip") ||
+          rt.querySelector("tbody tr td");
+        const oldText = firstCell ? firstCell.textContent : null;
+        if (firstCell) firstCell.textContent = "MUTATED-AFTER-EXPORT";
+        viewer.setAttribute("theme", "Pro Dark");
+        return {oldText, mutated: !!firstCell};
+      }
+
+      async function renderLastSnapshot() {
+        const canvas = document.createElement("canvas");
+        await renderSnapshotToCanvas(lastSnapshot, canvas, {pixelRatio: 1, chunkBands: 8});
+        lastExportDataUrl = canvas.toDataURL("image/png");
+        return {dataUrl: lastExportDataUrl, summary: {theme: lastSnapshot.theme.name, firstBody: lastSnapshot.bands.filter((b) => b.kind === "body")[0]?.cells.map((c) => c.text)}};
+      }
+
+      async function rounds(options = {}) {
+        const count = options.count ?? 20;
+        if (!manager) manager = new ImageExportManager({});
+        const samples = [];
+        const durations = [];
+        const heap = () => (performance.memory ? performance.memory.usedJSHeapSize : null);
+        if (window.gc) window.gc();
+        const heapBefore = heap();
+        for (let i = 0; i < count; i += 1) {
+          if (window.gc) window.gc();
+          const t0 = performance.now();
+          const result = await manager.export(viewer, {download: false, pixelRatio: 1, chunkBands: 8});
+          const dt = performance.now() - t0;
+          durations.push(Number(dt.toFixed(2)));
+          samples.push({i, ms: Number(dt.toFixed(2)), heap: heap(), active: manager.activeCount, blobBytes: result.blob ? result.blob.size : 0});
+        }
+        const heapAfter = heap();
+        const heapFirst = samples[0]?.heap ?? null;
+        const heapLast = samples[samples.length - 1]?.heap ?? null;
+        const sorted = [...durations].sort((a, b) => a - b);
+        return {
+          count,
+          durations,
+          minMs: sorted[0],
+          p50Ms: sorted[Math.floor(sorted.length / 2)],
+          p95Ms: sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1)],
+          maxMs: sorted[sorted.length - 1],
+          heapBefore,
+          heapAfter,
+          heapFirstRound: heapFirst,
+          heapLastRound: heapLast,
+          heapGrowthBytes: heapBefore != null && heapAfter != null ? heapAfter - heapBefore : null,
+          activeAfterAll: manager.activeCount,
+          jobsSize: manager._jobs.size,
+        };
+      }
+
+      async function responsiveness(options = {}) {
+        if (!manager) manager = new ImageExportManager({});
+        const gaps = [];
+        let last = performance.now();
+        let measuring = false;
+        function frame(t) {
+          if (measuring) gaps.push(t - last);
+          last = t;
+          requestAnimationFrame(frame);
+        }
+        requestAnimationFrame(frame);
+        await sleep(50);
+        measuring = true;
+        const t0 = performance.now();
+        const result = await manager.export(viewer, {download: false, pixelRatio: 1, chunkBands: options.chunkBands ?? 1});
+        const exportMs = performance.now() - t0;
+        measuring = false;
+        gaps.sort((a, b) => a - b);
+        return {
+          exportMs: Number(exportMs.toFixed(2)),
+          frames: gaps.length,
+          maxFrameGapMs: Number(Math.max(...gaps).toFixed(1)),
+          p95FrameGapMs: Number(gaps[Math.floor(gaps.length * 0.95)].toFixed(1)),
+          avgFrameGapMs: Number((gaps.reduce((a, b) => a + b, 0) / gaps.length).toFixed(2)),
+          resultWidth: result.width,
+          resultHeight: result.height,
+        };
+      }
+
+      async function cancelScenario() {
+        const mgr = new ImageExportManager({});
+        let release;
+        const handle = mgr.start(viewer, {
+          download: false,
+          chunkBands: 1,
+          schedule: () => new Promise((resolve) => {
+            release = resolve;
+          }),
+        });
+        await sleep(60);
+        const activeWhileRunning = mgr.activeCount;
+        handle.cancel();
+        release();
+        let cancelled = false;
+        try {
+          await handle.promise;
+        } catch (err) {
+          cancelled = err?.name === "ExportCancelledError";
+        }
+        const activeAfterCancel = mgr.activeCount;
+        const retry = await mgr.export(viewer, {download: false});
+        const retryOk = !!(retry.blob && retry.blob.size > 0);
+        mgr.dispose();
+        return {activeWhileRunning, cancelled, activeAfterCancel, retryOk, activeAfterRetry: mgr.activeCount};
+      }
+
+      async function failureScenario() {
+        let failNext = true;
+        const mgr = new ImageExportManager({
+          canvasFactory: () => {
+            if (failNext) {
+              failNext = false;
+              return {width: 0, height: 0, getContext: () => null, toBlob: (cb) => cb(new Blob(["x"]))};
+            }
+            return document.createElement("canvas");
+          },
+        });
+        let errorCode = null;
+        try {
+          await mgr.export(viewer, {download: false});
+        } catch (err) {
+          errorCode = err?.code || err?.name;
+        }
+        const activeAfterFailure = mgr.activeCount;
+        const retry = await mgr.export(viewer, {download: false});
+        const retryOk = !!(retry.blob && retry.blob.size > 0);
+        mgr.dispose();
+        return {errorCode, activeAfterFailure, retryOk, activeAfterRetry: mgr.activeCount};
+      }
+
+      async function emptyScenario() {
+        await viewer.restore({
+          theme: "Pro Light",
+          columns: ["id", "name", "category", "value", "active"],
+          filter: [["category", "==", "__no_such_category__"]],
+        });
+        await sleep(500);
+        await raf();
+        const rt = deepFind(viewer, "regular-table");
+        const bodyRows = rt.querySelectorAll("tbody tr:not(.rt-autosize)").length;
+        const snap = captureGridSnapshot(viewer);
+        lastSnapshot = snap;
+        const canvas = document.createElement("canvas");
+        await renderSnapshotToCanvas(snap, canvas, {pixelRatio: 1});
+        const dataUrl = canvas.toDataURL("image/png");
+        lastExportDataUrl = dataUrl;
+        return {
+          bodyRowsFiltered: bodyRows,
+          snapshotEmpty: snap.stats.visibleBodyRows === 0,
+          headerBands: snap.stats.headerBands,
+          clip: currentClip(),
+          dataUrl,
+        };
+      }
+
+      async function recoverEmpty() {
+        await viewer.restore({theme: "Pro Light", columns: ["id", "name", "category", "value", "active"], filter: []});
+        await waitForGrid();
+        const after = await captureVisible({theme: "Pro Light"});
+        return {recoveredBodyRows: after.summary.bodyRows, clip: after.clip};
+      }
+
+      function describeNode(node, depth = 0, maxDepth = 6) {
+        if (!node || depth > maxDepth) return null;
+        const el = node.nodeType === 1 ? node : node.host;
+        if (!el) return {rootType: node.nodeType};
+        const cs = el.ownerDocument?.defaultView?.getComputedStyle ? el.ownerDocument.defaultView.getComputedStyle(el) : null;
+        const info = {
+          tag: el.tagName?.toLowerCase(),
+          id: el.id || null,
+          cls: typeof el.className === "string" ? el.className.slice(0, 120) : null,
+          shadow: !!el.shadowRoot,
+          children: el.children?.length ?? 0,
+          themeAttr: el.getAttribute?.("theme") || null,
+          vars: cs
+            ? {
+                surface: cs.getPropertyValue("--plugin--background").trim() || null,
+                grid: cs.getPropertyValue("--inactive--border-color").trim() || null,
+                icon: cs.getPropertyValue("--icon--color").trim() || null,
+                color: cs.color,
+                bg: cs.backgroundColor,
+                fontSize: cs.fontSize,
+                fontFamily: (cs.fontFamily || "").slice(0, 80),
+              }
+            : null,
+        };
+        if (el.shadowRoot) {
+          info.shadowChildren = Array.from(el.shadowRoot.children || []).map((c) => describeNode(c, depth + 1, maxDepth));
+        }
+        if (depth < 3 && el.children?.length) {
+          info.lightChildren = Array.from(el.children)
+            .slice(0, 8)
+            .map((c) => describeNode(c, depth + 1, maxDepth));
+        }
+        return info;
+      }
+
+      function domStructure() {
+        const rt = deepFind(viewer, "regular-table");
+        const sampleCell = rt?.querySelector("tbody tr:not(.rt-autosize) td");
+        const sampleHeader = rt?.querySelector("thead th");
+        return {
+          viewerTree: describeNode(viewer),
+          regularTableFound: !!rt,
+          rtChain: (() => {
+            const chain = [];
+            let node = rt;
+            while (node) {
+              chain.push({tag: node.tagName?.toLowerCase(), cls: (node.className || "").slice(0, 100), inShadow: node.getRootNode?.()?.host ? true : false});
+              const root = node.getRootNode ? node.getRootNode() : null;
+              if (root && root.host) {
+                chain.push({shadowRootOf: root.host.tagName?.toLowerCase(), hostCls: (root.host.className || "").slice(0, 100)});
+                node = root.host;
+              } else {
+                node = node.parentElement;
+              }
+              if (chain.length > 20) break;
+            }
+            return chain;
+          })(),
+          sampleCell: sampleCell
+            ? {
+                text: sampleCell.textContent?.slice(0, 40),
+                cls: sampleCell.className,
+                computed: (() => {
+                  const cs = getComputedStyle(sampleCell);
+                  return {color: cs.color, bg: cs.backgroundColor, fontSize: cs.fontSize, textAlign: cs.textAlign, borderTopColor: cs.borderTopColor};
+                })(),
+              }
+            : null,
+          sampleHeader: sampleHeader
+            ? {text: sampleHeader.textContent?.slice(0, 40), cls: sampleHeader.className, computed: {color: getComputedStyle(sampleHeader).color, bg: getComputedStyle(sampleHeader).backgroundColor}}
+            : null,
+        };
+      }
+
+      function debugHeader() {
+        const rt = deepFind(viewer, "regular-table");
+        const thead = rt ? rt.querySelector("thead") : null;
+        const rows = thead
+          ? Array.from(thead.querySelectorAll("tr")).map((tr) => ({
+              cls: tr.className,
+              rect: (() => {
+                const r = tr.getBoundingClientRect();
+                return {top: Math.round(r.top * 10) / 10, height: r.height, width: r.width};
+              })(),
+              cells: Array.from(tr.children).map((c) => ({
+                tag: c.tagName,
+                cls: c.className,
+                text: c.textContent.slice(0, 24),
+                rect: (() => {
+                  const r = c.getBoundingClientRect();
+                  return {x: Math.round(r.left * 10) / 10, top: Math.round(r.top * 10) / 10, width: Math.round(r.width * 10) / 10, height: r.height};
+                })(),
+              })),
+            }))
+          : null;
+        const snap = captureGridSnapshot(viewer);
+        return {
+          rtTag: rt?.tagName,
+          rtRect: rt
+            ? (() => {
+                const r = rt.getBoundingClientRect();
+                return {left: r.left, top: r.top, width: r.width, height: r.height, clientWidth: rt.clientWidth, clientHeight: rt.clientHeight};
+              })()
+            : null,
+          theadExists: !!thead,
+          theadOuterStart: thead?.outerHTML.slice(0, 400),
+          headerRowsFound: rows,
+          snapBands: snap.bands.map((b) => ({kind: b.kind, y: b.y, h: b.h, cells: b.cells.length, firstText: b.cells[0]?.text})),
+          grid: snap.grid,
+        };
+      }
+
+      window.__probe = {
+        ready: true,
+        setup,
+        captureVisible,
+        compareUrls,
+        switchTheme,
+        mutateAfterTrigger,
+        renderLastSnapshot,
+        rounds,
+        responsiveness,
+        cancelScenario,
+        failureScenario,
+        emptyScenario,
+        recoverEmpty,
+        domStructure,
+        debugHeader,
+        deepFind,
+      };
+    </script>
+  </body>
+</html>

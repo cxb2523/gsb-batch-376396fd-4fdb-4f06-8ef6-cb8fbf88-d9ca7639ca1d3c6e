@@ -1,0 +1,72 @@
+/* perspective-parquet: visible-table image export toolbar button */
+
+.psp-export-image-button {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  margin: 0 2px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--jp-ui-font-color1, #333333);
+  font-family: var(--jp-ui-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+
+.psp-export-image-button:hover {
+  background: var(--jp-layout-color3, rgba(0, 0, 0, 0.08));
+  border-color: var(--jp-border-color2, rgba(0, 0, 0, 0.12));
+}
+
+.psp-export-image-button:focus-visible {
+  outline: 2px solid var(--jp-brand-color1, #2196f3);
+  outline-offset: 1px;
+}
+
+.psp-export-image-button__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+}
+
+.psp-export-image-button__icon svg {
+  display: block;
+}
+
+.psp-export-image-button__label {
+  display: inline-block;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.psp-export-image-button--busy {
+  color: var(--jp-brand-color1, #1976d2);
+  cursor: pointer;
+}
+
+.psp-export-image-button--busy .psp-export-image-button__label {
+  font-variant-numeric: tabular-nums;
+}
+
+.psp-export-image-button--success {
+  color: var(--jp-success-color1, #2e7d32);
+}
+
+.psp-export-image-button--error {
+  color: var(--jp-error-color1, #c62828);
+}
+
+.psp-export-image-button--cancelled {
+  color: var(--jp-ui-font-color2, #666666);
+}

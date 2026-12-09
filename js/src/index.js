@@ -10,6 +10,7 @@
 import {ActivityMonitor} from "@jupyterlab/coreutils";
 import {ILayoutRestorer} from "@jupyterlab/application";
 import {IThemeManager, WidgetTracker, Dialog, showDialog} from "@jupyterlab/apputils";
+import {Widget} from "@lumino/widgets";
 
 import {ABCWidgetFactory, DocumentWidget} from "@jupyterlab/docregistry";
 import perspective from "@finos/perspective";
@@ -23,6 +24,8 @@ import CLIENT_WASM from "@finos/perspective-viewer/dist/wasm/perspective-viewer.
 import wasm from "parquet-wasm/esm/parquet_wasm_bg.wasm";
 
 import {PerspectiveWidget} from "./psp_widget";
+import {createExportImageButton} from "./export_button";
+import {ExportCancelledError} from "./export_image";
 
 await Promise.all([perspective.init_server(fetch(SERVER_WASM)), perspective_viewer.init_client(fetch(CLIENT_WASM))]);
 
@@ -32,6 +35,7 @@ const worker = await perspective.worker();
  * The name of the factories that creates widgets.
  */
 const FACTORY_PARQUET = "Perspective-Parquet";
+const EXPORT_IMAGE_COMMAND = "perspective-parquet:export-visible-image";
 const RENDER_TIMEOUT = 1000;
 
 // create here to reuse for exception handling
@@ -48,6 +52,16 @@ const baddialog = () => {
   });
 };
 
+const showExportErrorDialog = (error) => {
+  const message = error?.message || String(error || "Unknown export error");
+  console.error("[perspective-parquet] visible-image export failed:", error);
+  showDialog({
+    body: `The visible table could not be exported as an image: ${message}`,
+    buttons: [Dialog.okButton({label: "Dismiss"})],
+    title: "Export image failed",
+  });
+};
+
 export class PerspectiveDocumentWidget extends DocumentWidget {
   constructor(options, type = "parquet") {
     super({
@@ -60,6 +74,24 @@ export class PerspectiveDocumentWidget extends DocumentWidget {
     this._psp = this.content;
     this._type = type;
     this._context = options.context;
+    this._exportButton = null;
+
+    // Add the "export visible view as PNG" control to the document toolbar.
+    // The button drives the widget-owned export manager so snapshots are
+    // bound to trigger time and jobs are cancelled/released on dispose.
+    try {
+      this._exportButton = createExportImageButton({
+        manager: this._psp.exportManager,
+        getTarget: () => this._psp.viewer,
+        getDocumentName: () => this._context?.path || this._psp.name || "perspective-table",
+        onError: (error) => showExportErrorDialog(error),
+      });
+      const toolbarItem = new Widget({node: this._exportButton.button});
+      this.toolbar.addItem("perspective-parquet-export-image", toolbarItem);
+    } catch (error) {
+      console.error("[perspective-parquet] failed to install export button:", error);
+    }
+
     this._context.ready.then(() => {
       this._update();
       this._monitor = new ActivityMonitor({
@@ -68,6 +100,23 @@ export class PerspectiveDocumentWidget extends DocumentWidget {
       });
       this._monitor.activityStopped.connect(this._update, this);
     });
+  }
+
+  /**
+   * Export the current visible grid region as a PNG.  Used by the toolbar
+   * button and the `perspective-parquet:export-visible-image` command.
+   * Cancellation is silent (the button already reflects the cancelled state);
+   * other failures are surfaced through a JupyterLab dialog.
+   */
+  async exportVisibleImage(options = {}) {
+    try {
+      return await this._psp.exportVisibleImage(options);
+    } catch (error) {
+      if (!(error instanceof ExportCancelledError)) {
+        showExportErrorDialog(error);
+      }
+      throw error;
+    }
   }
 
   async _update() {
@@ -117,6 +166,10 @@ export class PerspectiveDocumentWidget extends DocumentWidget {
   }
 
   dispose() {
+    if (this._exportButton) {
+      this._exportButton.destroy();
+      this._exportButton = null;
+    }
     if (this._monitor) {
       this._monitor.dispose();
     }
@@ -184,6 +237,23 @@ async function activate(app, restorer, themeManager) {
       name: (widget) => widget.context.path,
     });
   }
+
+  // Command-palette / programmatic entry point for the visible-image export.
+  // The toolbar button on each document widget drives the same widget method.
+  app.commands.addCommand(EXPORT_IMAGE_COMMAND, {
+    label: "Export visible table as PNG",
+    caption: "Export the current table view (header, visible rows, columns, selection, theme)",
+    isEnabled: () => {
+      const widget = trackerparquet.currentWidget;
+      return Boolean(widget && typeof widget.exportVisibleImage === "function");
+    },
+    execute: async () => {
+      const widget = trackerparquet.currentWidget;
+      if (widget && typeof widget.exportVisibleImage === "function") {
+        await widget.exportVisibleImage();
+      }
+    },
+  });
 
   app.docRegistry.addWidgetFactory(factoryparquet);
   const ftparquet = app.docRegistry.getFileType("parquet");

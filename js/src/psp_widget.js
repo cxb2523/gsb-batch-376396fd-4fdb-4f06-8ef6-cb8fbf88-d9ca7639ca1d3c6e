@@ -9,6 +9,7 @@
 
 import {Widget} from "@lumino/widgets";
 import {MIME_TYPE, PSP_CLASS, PSP_CONTAINER_CLASS} from "./utils";
+import {ImageExportManager} from "./export_image.js";
 
 let _increment = 0;
 
@@ -26,6 +27,8 @@ export class PerspectiveWidget extends Widget {
     this.server = server;
     this.client = client;
     this._viewer = PerspectiveWidget.createNode(this.node);
+    this._exportManager = new ImageExportManager();
+    this._theme = null;
     this.title.label = name || "Perspective";
     this.title.caption = `${name || "Perspective"}`;
     this.id = `${name || "Perspective"}-${_increment}`;
@@ -116,7 +119,8 @@ export class PerspectiveWidget extends Widget {
    */
 
   delete() {
-    this.viewer.delete();
+    this._exportManager?.dispose();
+    this.viewer?.delete?.();
   }
 
   /**
@@ -147,6 +151,69 @@ export class PerspectiveWidget extends Widget {
 
   get viewer() {
     return this._viewer;
+  }
+
+  /**
+   * The active Perspective theme name (e.g. "Pro Light" / "Pro Dark").
+   *
+   * Assigning a theme forwards it to the `<perspective-viewer>` element via
+   * its `theme` attribute, which is the selector the bundled Pro theme
+   * stylesheets use to switch the CSS custom properties (surface, grid lines,
+   * text, selection colors).  Previously the assignment only set an expando
+   * on this Lumino widget and the viewer kept the stale palette.
+   */
+  get theme() {
+    return this._theme != null ? this._theme : this._viewer?.getAttribute?.("theme") || null;
+  }
+
+  set theme(value) {
+    this._theme = value == null ? null : String(value);
+    const viewer = this._viewer;
+    if (!viewer) {
+      return;
+    }
+    if (this._theme == null) {
+      viewer.removeAttribute?.("theme");
+    } else {
+      viewer.setAttribute("theme", this._theme);
+      // The custom element may also expose a reflected `theme` property.
+      try {
+        if ("theme" in viewer) {
+          viewer.theme = this._theme;
+        }
+      } catch {
+        // attribute is sufficient for the theme stylesheets
+      }
+    }
+  }
+
+  /**
+   * Export the currently visible grid region (header, visible rows, column
+   * widths, selection and theme colors) as a PNG.  The snapshot is captured
+   * synchronously at call time; later edits/theme changes do not affect it.
+   *
+   * @param {Object} [options] forwarded to `ImageExportManager.export`
+   * @returns {Promise<import("./export_image.js").ExportResult>}
+   */
+  async exportVisibleImage(options = {}) {
+    return this._exportManager.export(this._viewer, {
+      documentName: this.title.label || "perspective-table",
+      ...options,
+    });
+  }
+
+  /**
+   * Cancel any in-flight export for this widget and release its resources.
+   */
+  cancelVisibleExport() {
+    this._exportManager?.cancelFor(this._viewer);
+  }
+
+  /**
+   * Returns the widget-owned export manager (used by the toolbar button).
+   */
+  get exportManager() {
+    return this._exportManager;
   }
 
   /**
