@@ -13,8 +13,8 @@ import {WebSocketServer, WebSocket} from 'ws';
 import {customAlphabet} from 'nanoid';
 import type {Activity, Asset, Locus, Project} from '../shared/types';
 import {applyOp, type Op} from '../shared/ops';
-import {reframes, subjectShots} from './reframe';
-import {capSrcToTl, emptyProject, layoutSegments, placedCaptions, placedZooms, projectDuration, sourceToTimeline, timelineToSource, fmt} from '../shared/timeline';
+import {AbortedAnalysis, reframeable, reframes, subjectShots, type SubjectShot} from './reframe';
+import {capSrcToTl, emptyProject, layoutSegments, placedCaptions, placedZooms, projectDuration, segSrcToLocal, sourceToTimeline, speedOf, timelineToSource, fmt} from '../shared/timeline';
 import {PRESETS} from '../shared/presets';
 import {PROJECT_FORMAT_VERSION, readProject} from '../shared/project-file';
 import * as media from './media';
@@ -620,7 +620,7 @@ app.post(
 );
 app.post(
   '/api/analyze/reframe',
-  h(async (req) => {
+  h(async (req, res) => {
     const p = getProject(pid(req));
     const agent = agentOf(req);
     const only = req.body.segmentId as string | undefined;
@@ -628,13 +628,37 @@ app.post(
     // crop can hold both. Turn it off to keep the cuts and only move the frame.
     const split = req.body.split !== false;
     const target = {width: p.width, height: p.height};
-    const out: {from: number; to: number; focusX: number; focusY: number; confidence: number}[] = [];
+    const out: {from: number; to: number; focusX: number; focusY: number; confidence: number; id: string}[] = [];
     const skipped: string[] = [];
     let cuts = 0;
 
-    // Splitting changes the ids, so each clip is handled in two passes: cut it where the subject moves, then look
-    // the pieces up again by the source range they ended up with and frame each one.
-    const plan: {assetId: string; shots: Awaited<ReturnType<typeof subjectShots>>}[] = [];
+    // Cancelling: the editor closes the request (or a newer run supersedes it) and the signal aborts the decode and
+    // the write-back below. The project is only changed at the very end, so a cancelled run leaves it untouched.
+    const ac = new AbortController();
+    res.on('close', () => {
+      if (!res.writableEnded) ac.abort();
+    });
+    const stale = () => {
+      const a = agentRuns.get(`${p.id}|${agent}`);
+      return !!a && a !== ac;
+    };
+    // a run started now supersedes the previous one for this project: stop its wait promptly (its shared decode is
+    // not tied to any caller's signal, so the analysis it already started is still reusable if it finishes)
+    agentRuns.get(`${p.id}|${agent}`)?.abort();
+    agentRuns.set(`${p.id}|${agent}`, ac);
+    const cancelled = () => ac.signal.aborted || stale();
+    // a completed or failed run is no longer the "current" one
+    const release = () => {
+      if (agentRuns.get(`${p.id}|${agent}`) === ac) agentRuns.delete(`${p.id}|${agent}`);
+    };
+    res.on('finish', release);
+    res.on('close', release);
+
+    // Splitting changes the ids, so each clip is handled in two passes: analyse where the subject is, cut where the
+    // speaker changes, then look the pieces up again by the source range they ended up with and frame each one.
+    // Every asset is analysed once for the whole stretch it covers on the timeline (file + target shape, see
+    // server/reframe.ts), so a source referenced by several segments is decoded once, not once per segment.
+    const groups = new Map<string, {assetId: string; assetPath: string; duration: number; lo: number; hi: number; segs: {id: string; start: number; end: number; inAt: number; out: number; speed: number; ramp?: {src: number; speed: number}[]}[]}>();
     for (const s of layoutSegments(p).filter((x) => !only || x.id === only)) {
       const a = p.assets.find((x) => x.id === s.assetId);
       if (!a || a.kind !== 'video') continue;
@@ -642,33 +666,66 @@ app.post(
         skipped.push(`${a.name}: already the shape of the frame, nothing is cropped away`);
         continue;
       }
-      const shots = await subjectShots(a.path, s.in, s.out, target);
-      if (!shots.length) {
-        skipped.push(`${a.name}: could not be read for framing`);
+      if (!reframeable(s)) {
+        skipped.push(`${a.name} [${fmt(s.in)}–${fmt(s.out)}]: framed by hand, left as it is`);
         continue;
       }
-      plan.push({assetId: s.assetId, shots});
-      if (split && shots.length > 1) {
-        const cutOps: Op[] = [];
-        for (const sh of shots.slice(1)) {
-          const t = s.start + (sh.from - s.in) / (s.speed ?? 1);
-          if (t > s.start + 0.05 && t < s.end - 0.05) cutOps.push({type: 'split_at', time: +t.toFixed(3)});
-        }
-        if (cutOps.length) {
-          runOps(p, cutOps, agent);
-          cuts += cutOps.length;
+      const g = groups.get(a.id);
+      const seg = {id: s.id, start: s.start, end: s.end, inAt: s.in, out: s.out, speed: speedOf(s), ramp: s.ramp};
+      if (g) {
+        g.lo = Math.min(g.lo, s.in);
+        g.hi = Math.max(g.hi, s.out);
+        g.segs.push(seg);
+      } else groups.set(a.id, {assetId: a.id, assetPath: a.path, duration: a.duration, lo: s.in, hi: s.out, segs: [seg]});
+    }
+    // a stop during analysis leaves the project untouched, whether asked for by the user or by a newer run
+    const guard = () => {
+      if (cancelled()) throw new AbortedAnalysis();
+    };
+    const plan: {assetId: string; shots: SubjectShot[]}[] = [];
+    for (const g of groups.values()) {
+      const shots = await subjectShots(g.assetPath, g.lo, g.hi, target, undefined, {signal: ac.signal, duration: g.duration});
+      guard();
+      if (!shots.length) {
+        skipped.push(`${p.assets.find((x) => x.id === g.assetId)?.name ?? g.assetId}: could not be read for framing`);
+        continue;
+      }
+      plan.push({assetId: g.assetId, shots});
+    }
+    // split where the speaker changes: on every segment that covers the change, so each piece belongs to the
+    // speaker it shows. Only once the whole plan is known, so a stop leaves the project exactly as it was.
+    if (split) {
+      const cutOps: Op[] = [];
+      for (const g of groups.values()) {
+        const pl = plan.find((x) => x.assetId === g.assetId);
+        if (pl) for (const seg of g.segs) for (const sh of pl.shots.slice(1)) {
+          if (sh.from <= seg.inAt || sh.from >= seg.out) continue;
+          const t = seg.start + segSrcToLocal({in: seg.inAt, out: seg.out, speed: seg.speed, ramp: seg.ramp}, sh.from);
+          if (t > seg.start + 0.05 && t < seg.end - 0.05) cutOps.push({type: 'split_at', time: +t.toFixed(3)});
         }
       }
+      if (cutOps.length) {
+        // split from the end backwards, so earlier cut times stay valid
+        cutOps.sort((a, b) => (b as {time: number}).time - (a as {time: number}).time);
+        runOps(p, cutOps, agent);
+        cuts = cutOps.length;
+      }
     }
+    guard();
 
     const ops: Op[] = [];
-    for (const s of layoutSegments(p).filter((x) => !only || plan.some((pl) => pl.assetId === x.assetId))) {
-      const shots = plan.find((pl) => pl.assetId === s.assetId)?.shots;
+    // with `segmentId`, only that segment's clips are framed (the pieces a split just made of it); otherwise every
+    // reframeable clip of the project whose source was analysed
+    const onlyAssetId = only ? layoutSegments(p).find((x) => x.id === only)?.assetId : undefined;
+    for (const s of layoutSegments(p)) {
+      if (only && s.assetId !== onlyAssetId) continue;
+      if (!reframeable(s)) continue;
+      const shots = plan.find((x) => x.assetId === s.assetId)?.shots;
       if (!shots) continue;
       const mid = (s.in + s.out) / 2;
       const sh = shots.find((x) => mid >= x.from && mid < x.to) ?? shots[0];
-      ops.push({type: 'update_segment', id: s.id, patch: {focusX: sh.x, focusY: sh.y}});
-      out.push({from: +s.start.toFixed(2), to: +s.end.toFixed(2), focusX: sh.x, focusY: sh.y, confidence: sh.confidence});
+      ops.push({type: 'update_segment', id: s.id, patch: {focusX: sh.x, focusY: sh.y, framing: 'auto'}});
+      out.push({from: +s.start.toFixed(2), to: +s.end.toFixed(2), focusX: sh.x, focusY: sh.y, confidence: sh.confidence, id: s.id});
     }
     if (ops.length) runOps(p, ops, agent);
     const weak = out.filter((x) => x.confidence < 0.6);
@@ -831,6 +888,12 @@ interface Job {
   subtitles?: string;
 }
 const jobs = new Map<string, Job>();
+
+/**
+ * The reframe run in progress for each agent name. Starting a new run aborts the previous one, so a second
+ * auto_reframe supersedes the first: the old run's result is never written back to the timeline.
+ */
+const agentRuns = new Map<string, AbortController>();
 
 type Engine = 'ffmpeg' | 'remotion';
 /**

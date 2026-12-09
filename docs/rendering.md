@@ -15,8 +15,13 @@ asks for with `view_frame`. The graph is built in `buildGraph()`:
    edit with many cuts stays fast. Each run gets its own grade and LUT (`colorFilters()`: `lutrgb` and
    `colorchannelmixer` for the grade, `lut3d` with the generated `.cube` files), and the runs are joined. Speed uses
    `setpts` for the picture and `atempo` for the sound.
-2. **Reframe and zoom.** When the output shape differs from the footage, `focusX` / `focusY` choose the crop. Zooms,
-   punch-in and Ken Burns use `zoompan` on a supersampled frame, so 4K footage stays sharp up to about 2×.
+2. **Reframe and zoom.** When the output shape differs from the footage, `focusX` / `focusY` choose the crop: the
+   picture is scaled so the frame fits inside it and the leftover width is divided by `focusX` — the exact
+   `object-fit: cover; object-position` maths the previews use, so a framed clip comes out where the editor showed it.
+   A run holds pieces of the same look, so a reorder or a cut cannot borrow another clip's framing: each clip's focus
+   is its own. Zooms, punch-in and Ken Burns use `zoompan` on a supersampled frame, so 4K footage stays sharp up to
+   about 2×. Speed, speed ramps and transitions change the timeline time of a clip; the focus is tied to its source
+   moment, so the framing under them is the framing of that source moment.
 3. **Effects and transitions** on the timeline span of their clip: `hue` (black and white), `colorchannelmixer`
    (sepia), `gblur`, `noise` (grain), `rgbashift` (RGB split), `hflip` (mirror), a screen-blended blur (glow),
    `drawbox` (cinema bars), dips to black (fade, dip) or white (flash), and the vignette.

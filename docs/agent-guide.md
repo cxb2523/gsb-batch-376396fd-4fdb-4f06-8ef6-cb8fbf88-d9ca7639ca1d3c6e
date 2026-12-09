@@ -47,8 +47,10 @@ not, and will drift.
 
 **3. Reframe when the shape changes.** A 16:9 clip in a 9:16 project is cropped to about a third of its width, and
 the default centre is usually the wall behind the speaker. Run **`auto_reframe`** after cutting. It finds the
-subject, splits the clip where the speaker changes and frames each piece. Anything it returns with confidence below
-0.6, look at yourself. `qa_check` reports `unframed-crop` when this was skipped.
+subject, splits the clip where the speaker changes and frames each piece. Only clips still on the default centre are
+touched — a clip you (or a person) framed by hand is left as it is — so it is safe to run again when the frame or the
+cut changes. Anything it returns with confidence below 0.6, look at yourself. `qa_check` reports `unframed-crop`
+when this was skipped.
 
 **4. Look at a frame before you say it is done.** `view_frame {mode:'render'}` at the hook, at each layout change
 and at the end. An export that succeeds is not an export that is right: a reel of a curtain exports perfectly.

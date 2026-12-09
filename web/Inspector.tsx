@@ -233,7 +233,7 @@ function SegmentInspect({project, id}: {project: Project; id: string}) {
       </select>
       <h4>Clip LUT (overrides project)</h4>
       <LutPicker value={s.lut} onChange={(lut) => op({type: 'set_lut', lut, segmentId: id})} />
-      <h4>Reframe focus</h4>
+      <h4>Reframe focus{s.framing === 'manual' ? ' · set by hand' : s.framing === 'auto' ? ' · auto' : ''}</h4>
       <Num label="Focus X" value={s.focusX} min={0} max={1} onChange={(v) => u({focusX: v})} />
       <Num label="Focus Y" value={s.focusY} min={0} max={1} onChange={(v) => u({focusY: v})} />
       <div className="row">

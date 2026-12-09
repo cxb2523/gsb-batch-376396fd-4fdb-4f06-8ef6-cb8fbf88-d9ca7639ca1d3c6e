@@ -128,7 +128,8 @@ at source seconds; the overlays and audio at timeline seconds.
 | `id`, `assetId` | strings | |
 | `in`, `out` | source seconds | the part of the asset that plays |
 | `volume` | 0..2 | |
-| `focusX`, `focusY` | 0..1 | the point kept in frame when the output's shape differs from the footage (for example 16:9 footage in a 9:16 project) |
+| `focusX`, `focusY` | 0..1 | the point kept in frame when the output's shape differs from the footage (for example 16:9 footage in a 9:16 project). Both the preview and the export cover-crop around it, via the same `object-position` maths, so the export matches the preview |
+| `framing` | optional `auto` \| `manual` | who chose the focus: absent = never framed (still on the default centre), `auto` = `auto_reframe`, `manual` = a person. `auto_reframe` only touches clips that are absent or `auto`, and a focus set with the `edit` tool (or the inspector) becomes `manual` |
 | `transition` | `{type, duration}` | transition **into** this segment: `none`, `fade`, `dip`, `slide`, `wipe`, `zoom`, `whip`, `flash`, `leak`; all of them are drawn by ffmpeg, with no optional component |
 | `speed` | optional 0.25..4 | constant speed; ignored when `ramp` is set |
 | `ramp` | optional `{src, speed}`[] | speed keyframes at source times, eased between them (0.1..16) |
@@ -245,4 +246,4 @@ the right place on a project of any length. These files have no version number y
 
 | Version | Change |
 |---|---|
-| 1 | First versioned format (Studio 0.2). Same fields as the files written before; `formatVersion` added. Files without it (format 0) are upgraded on load by filling in missing fields with their defaults. |
+| 1 | First versioned format (Studio 0.2). Same fields as the files written before; `formatVersion` added. Files without it (format 0) are upgraded on load by filling in missing fields with their defaults. The optional `Segment.framing` field (`auto`/`manual`) arrived after format 1; it is optional, so older readers ignore it and no version bump was needed. |

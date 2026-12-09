@@ -266,7 +266,8 @@ export function buildGraph(p: Project, A: number, B: number, files: GraphFiles, 
         v.push(`[${vin}:v]trim=start=${n(first.s0 - S)}:end=${n(first.s1 - S)},setpts=(PTS-STARTPTS)/${n(first.speed)},fps=${FPS}`);
       }
     }
-    // cover the frame around the focus point (reframe)
+    // Cover the frame around the focus point (reframe). This is CSS `object-fit: cover; object-position`, the same
+    // maths the previews use: scale so the frame fits inside the picture, then divide the leftover width by focusX.
     v.push(`scale=${RW}:${RH}:force_original_aspect_ratio=increase,crop=${RW}:${RH}:x='(iw-ow)*${n(seg.focusX)}':y='(ih-oh)*${n(seg.focusY)}',setsar=1,format=gbrp`);
     v.push(...colorFilters(p, seg, files.lutDir, `r${ri}`));
     // a transition that opens this run: xfade it in from a black source exactly as long as the transition, so the

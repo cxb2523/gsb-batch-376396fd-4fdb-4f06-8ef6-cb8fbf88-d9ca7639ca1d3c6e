@@ -63,6 +63,8 @@ export interface Segment {
   volume: number; // 0..2
   focusX: number; // 0..1 framing point used when output aspect differs (reframe)
   focusY: number;
+  /** who chose focusX/focusY: absent = never framed (the default centre); 'auto' = auto_reframe; 'manual' = a person */
+  framing?: 'auto' | 'manual';
   transition: { type: TransitionType; duration: number }; // applied at the start of the segment
   color?: Partial<ColorGrade>; // per-segment grade on top of the project grade
   speed?: number; // constant playback speed, 1 = normal (0.25..4) – ignored when `ramp` is set

@@ -19,6 +19,7 @@ export const PRESETS: Record<string, Preset> = {
       for (const s of p.segments) {
         s.focusX = 0.5;
         s.focusY = 0.5;
+        s.framing = undefined; // back to "never framed", so a later auto_reframe may pick it up
       }
     },
   },

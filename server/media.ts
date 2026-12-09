@@ -14,15 +14,37 @@ import {registerFonts} from './overlay/fonts';
 export const FFMPEG = config.ffmpeg;
 export const FFPROBE = config.ffprobe;
 
-export function run(cmd: string, args: string[], opts: {input?: Buffer} = {}): Promise<{stdout: Buffer; stderr: string}> {
+/** Rejection thrown when a `signal` passed to run() is aborted mid-command. */
+export class AbortedError extends Error {
+  aborted = true;
+  constructor(what = 'the command') {
+    super(`${what} was cancelled`);
+  }
+}
+
+/**
+ * Run a program and collect its output. `opts.signal` stops it: the child is killed and the promise rejects with an
+ * AbortedError, so a cancelled analysis does not leave a decoder or encoder running in the background.
+ */
+export function run(cmd: string, args: string[], opts: {input?: Buffer; signal?: AbortSignal} = {}): Promise<{stdout: Buffer; stderr: string}> {
   return new Promise((resolve, reject) => {
+    if (opts.signal?.aborted) return reject(new AbortedError());
     const p = spawn(cmd, args);
     const out: Buffer[] = [];
     let err = '';
+    let killed = false;
+    const onAbort = () => {
+      killed = true;
+      p.kill('SIGKILL');
+    };
+    opts.signal?.addEventListener('abort', onAbort, {once: true});
+    const clean = () => opts.signal?.removeEventListener('abort', onAbort);
     p.stdout.on('data', (d) => out.push(d));
     p.stderr.on('data', (d) => (err += d.toString()));
-    p.on('error', (e: NodeJS.ErrnoException) => reject(e.code === 'ENOENT' ? new Error(`"${cmd}" was not found. Install it (run: npm run doctor) or set its path in .env.`) : e));
+    p.on('error', (e: NodeJS.ErrnoException) => (clean(), reject(e.code === 'ENOENT' ? new Error(`"${cmd}" was not found. Install it (run: npm run doctor) or set its path in .env.`) : e)));
     p.on('close', (code) => {
+      clean();
+      if (killed) return reject(new AbortedError());
       if (code === 0) resolve({stdout: Buffer.concat(out), stderr: err});
       else reject(new Error(`${cmd} exited ${code}: ${err.slice(-800)}`));
     });

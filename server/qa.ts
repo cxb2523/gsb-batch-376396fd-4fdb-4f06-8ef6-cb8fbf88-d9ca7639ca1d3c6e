@@ -2,7 +2,7 @@
 import type {Project} from '../shared/types';
 import {layoutSegments, placedCaptions, placedZooms, projectDuration, sourceToTimeline, fmt} from '../shared/timeline';
 import * as media from './media';
-import {reframes, unframed} from './reframe';
+import {needsFraming, reframes} from './reframe';
 
 export interface QaIssue {
   severity: 'error' | 'warn' | 'info';
@@ -44,7 +44,7 @@ export async function runQa(p: Project, opts: {audio?: boolean} = {}): Promise<{
   // curtain. Nothing else in the timeline looks at the picture, so nothing else can catch it.
   for (const s of segs) {
     const a = p.assets.find((x) => x.id === s.assetId);
-    if (!a || a.kind !== 'video' || !reframes(p, a) || !unframed(s)) continue;
+    if (!a || a.kind !== 'video' || !reframes(p, a) || !needsFraming(s)) continue;
     const kept = Math.round((Math.min(p.width / p.height, (a.width ?? 16) / (a.height ?? 9)) / Math.max(p.width / p.height, (a.width ?? 16) / (a.height ?? 9))) * 100);
     issues.push({
       severity: 'warn',

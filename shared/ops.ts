@@ -108,6 +108,9 @@ export function applyOp(p: Project, op: Op, newId: () => string): OpResult {
     case 'update_segment': {
       const s = segById(op.id);
       Object.assign(s, op.patch);
+      // a focus set through the normal edit path is a person's decision (unless auto_reframe marks it 'auto'), so
+      // auto_reframe never overwrites it again
+      if ((op.patch.focusX !== undefined || op.patch.focusY !== undefined) && op.patch.framing === undefined) s.framing = 'manual';
       if (op.patch.transition) s.transition = {...s.transition, ...op.patch.transition};
       const a = asset(s.assetId);
       if (a.kind !== 'image') {
