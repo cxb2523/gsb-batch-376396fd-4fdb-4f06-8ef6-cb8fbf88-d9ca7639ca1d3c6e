@@ -44,6 +44,8 @@ button{color:inherit}
 .frame-bottom{left:0;right:0;bottom:0;height:5px}
 .tank-scene{position:absolute;left:25px;top:92px;width:370px;height:232px;overflow:hidden;z-index:4;pointer-events:none}
 .ambient-bubbles i{position:absolute;width:8px;height:8px;border:3px solid var(--ink);border-radius:50%;animation:bubble-rise 5s steps(8) infinite}
+/* 暂停期间环境气泡同样停在当前帧。 */
+body.is-paused .ambient-bubbles i{animation-play-state:paused}
 .ambient-bubbles i:nth-child(1){left:142px;top:178px;animation-delay:-1s}
 .ambient-bubbles i:nth-child(2){left:236px;top:124px;width:5px;height:5px;animation-delay:-3s}
 .ambient-bubbles i:nth-child(3){left:286px;top:54px;width:11px;height:11px;animation-delay:-4s}
@@ -51,16 +53,21 @@ button{color:inherit}
 .ambient-bubbles i:nth-child(5){left:203px;top:40px;width:4px;height:4px;animation-delay:-.5s}
 @keyframes bubble-rise{0%{transform:translateY(30px);opacity:0}20%,75%{opacity:1}100%{transform:translateY(-48px);opacity:0}}
 
-.fish-swim-lane{position:absolute;left:28px;top:70px;width:92px;height:56px;z-index:4;will-change:left,top}
-.fish-swim-lane canvas{width:92px;height:56px;image-rendering:pixelated}
+/* 泳道尺寸与画布位图同为 5:3（160×96），任何缩放下像素都不被拉伸。 */
+.fish-swim-lane{position:absolute;left:28px;top:70px;width:90px;height:54px;z-index:4;will-change:left,top}
+.fish-swim-lane canvas{width:100%;height:100%;aspect-ratio:160/96;image-rendering:pixelated}
 .tank-scene.is-worried .fish-swim-lane{animation:fish-jitter .45s steps(3) infinite}
+/* 暂停时连抖动一起冻结，鱼身与水位停在同一时刻。 */
+body.is-paused .tank-scene.is-worried .fish-swim-lane{animation:none}
 .tank-scene.is-alert .fish-swim-lane{animation:glass-knock .7s steps(4) infinite}
 @keyframes fish-jitter{50%{transform:translate(4px,-2px)}}
 @keyframes glass-knock{0%,100%{transform:translateX(0)}50%{transform:translateX(-67px)}75%{transform:translateX(-59px)}}
 
 .water-gauge{position:absolute;left:31px;top:128px;width:18px;height:150px;z-index:6}
 .gauge-track{position:absolute;left:0;top:0;width:8px;height:100%;border:2px solid var(--ink);background:var(--bg)}
-.gauge-fill{position:absolute;left:0;right:0;bottom:0;height:100%;background:var(--accent);transition:height .8s steps(8)}
+.gauge-fill{position:absolute;left:0;right:0;bottom:0;height:100%;background:var(--accent);transition:height 1s steps(8,end)}
+/* 环节切换、加时、重置等结构性变化瞬时归位，不补间上一环节的旧比例。 */
+.gauge-fill.snap{transition:none}
 .gauge-mark{position:absolute;left:10px;width:8px;height:3px;background:var(--ink)}
 .gauge-mark.m1{top:0}.gauge-mark.m2{top:49%}.gauge-mark.m3{bottom:0}
 
@@ -138,10 +145,11 @@ body.timer-mode .task-console,body.idle-mode .task-console{height:175px}
 .step-dot::after{content:attr(data-label);position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:8px}
 .step-dot.done{background:conic-gradient(from 90deg,var(--ink) 25%,var(--bg) 0 50%,var(--ink) 0 75%,var(--bg) 0) 0 0/6px 6px}
 .step-dot.active{width:27px;height:27px;border-color:var(--accent);color:var(--accent);animation:bubble-pulse 1.1s steps(3) infinite}
+/* 暂停时步骤气泡与水位一同静止。 */
+body.is-paused .step-dot.active{animation:none}
 @keyframes bubble-pulse{50%{transform:translateY(-3px)}}
 .collapse-btn{position:absolute;right:1px;top:0;padding:3px 5px;border:2px solid var(--muted);background:var(--bg);color:var(--muted);font-size:8px;cursor:pointer}
 .collapse-btn:hover{border-color:var(--accent);color:var(--accent)}
-.hidden-fish-canvas{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
 
 .overtime-screen{background:var(--ink);color:var(--bg);animation:screen-invert .7s steps(2) infinite}
 .overtime-screen .pxl-btn,.overtime-screen .pixel-input{border-color:var(--bg)}
@@ -154,7 +162,7 @@ body.timer-mode .task-console,body.idle-mode .task-console{height:175px}
 .cp-icon{color:var(--accent);font-size:29px;animation:star-step .7s steps(4) infinite}
 @keyframes star-step{50%{transform:rotate(45deg) scale(1.15)}}
 .cp-title{font-size:15px;font-weight:bold;letter-spacing:3px}
-#fishCelebrate{width:84px;height:48px;image-rendering:pixelated}
+#fishCelebrate{width:84px;aspect-ratio:12/7;height:auto;image-rendering:pixelated}
 .cp-stats{width:100%;max-height:87px;overflow-y:auto;margin:4px 0;font-size:8px}
 .sr{display:flex;gap:5px;padding:4px;border-bottom:2px dotted var(--muted)}
 .sr .si{width:12px;color:var(--accent)}

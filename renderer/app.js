@@ -1,12 +1,19 @@
 // 硅鱼时钟：任务状态与鱼缸交互
+// 同步约定：水位、鱼身姿态、气泡、步骤指示和提醒闪烁全部由同一份计时状态
+// （S.timerSec / S.timerTotal / S.paused / S.overtime）经 syncTank() 统一驱动，
+// 任何环节切换都先落状态再重绘，杜绝上一环节的残影与错位水位。
 const Q = (selector) => document.querySelector(selector);
 const ALL_SCREENS = ['boot','input','split','duration','allocate','timer','overtime','complete'];
 const DOCKABLE_PHASES = new Set(['timer', 'overtime']);
 let idleReminderTimer = null;
 let petFish = null;
-let mainFish = null;
 let celebrateFish = null;
 let swimFrame = null;
+let resizeFrame = null;
+let tickerStarted = false;
+let flashActive = false;
+const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+
 const swimState = {
   x: 28,
   y: 70,
@@ -61,6 +68,117 @@ function sa(){ try { sound.btnA(); } catch (_) {} }
 function sb(){ try { sound.btnB(); } catch (_) {} }
 function sc(){ try { sound.btnC(); } catch (_) {} }
 
+// ── 鱼缸统一同步层 ──────────────────────────────────────────────
+// 当前环节真实剩余比例。所有视觉元素只允许从这一个函数取值。
+function currentRatio() {
+  if (S.timerTotal <= 0) return 1;
+  return Math.max(0, Math.min(1, S.timerSec / S.timerTotal));
+}
+
+// 结构变化（换环节、加时、重置）需要水位瞬时归位，跳过 CSS 过渡；
+// 普通每秒倒计时仍保留 1 秒线性步进动画。
+function snapWaterTo(ratioPct) {
+  const fill = Q('#waterFill');
+  if (!fill) return;
+  fill.classList.add('snap');
+  fill.style.height = `${ratioPct}%`;
+  // 双 rAF 后再恢复过渡，确保本次高度赋值不被补间。
+  requestAnimationFrame(() => requestAnimationFrame(() => fill.classList.remove('snap')));
+}
+
+// 依据同一时刻的计时状态，一次性刷新水位、进度条、鱼身心情/冻结、闪烁与步骤指示。
+function syncTank() {
+  const ratio = currentRatio();
+  const fill = Q('#waterFill');
+  if (fill) {
+    if (S.phase === 'complete') fill.style.height = '100%';
+    else fill.style.height = `${ratio * 100}%`;
+  }
+  const tmFill = Q('#tmFill');
+  if (tmFill) tmFill.style.width = `${ratio * 100}%`;
+
+  const time = Q('#tmTime');
+  const bar = Q('.tm-bar');
+  if (time && bar) {
+    time.textContent = fmt(S.timerSec);
+    time.classList.remove('w', 'd');
+    bar.classList.remove('w', 'd');
+    if (S.timerSec <= 0 || ratio <= 0.1) {
+      time.classList.add('d');
+      bar.classList.add('d');
+    } else if (ratio <= 0.33) {
+      time.classList.add('w');
+      bar.classList.add('w');
+    }
+  }
+
+  const step = S.steps[S.curStep];
+  if (step) {
+    const tmNum = Q('#tmNum');
+    const tmName = Q('#tmName');
+    if (tmNum) tmNum.textContent = String.fromCharCode(0x2460 + Math.min(S.curStep, 19));
+    if (tmName) tmName.textContent = step.name;
+  }
+
+  const status = Q('#tmStatus');
+  if (status) {
+    if (S.paused) status.textContent = '已暂停，点击时间继续';
+    else if (S.timerSec <= 0) status.textContent = '已超时';
+    else if (S.timerSec <= 60) status.textContent = `还剩 ${S.timerSec} 秒`;
+    else status.textContent = '水位代表当前环节剩余时间';
+  }
+
+  const worried = S.paused || (!S.overtime && ratio <= 0.1);
+  Q('#tankScene')?.classList.toggle('is-worried', worried);
+  document.body.classList.toggle('is-paused', S.paused);
+
+  applyFishMotion();
+  syncFlash();
+  updatePetBubble();
+}
+
+// 鱼身心情与运动状态：暂停=worried 且整体冻结；超时=angry；完成=celebrate；其余随剩余比例游动。
+function fishMoodForState() {
+  if (S.phase === 'complete') return 'celebrate';
+  if (S.overtime) return 'angry';
+  if (S.paused) return 'worried';
+  return 'swim';
+}
+
+function applyFishMotion() {
+  if (!petFish) return;
+  const mood = fishMoodForState();
+  petFish.setMood(mood);
+  const dockCollapsed = document.body.classList.contains('dock-collapsed');
+  // 暂停或贴边收起时鱼身与气泡完全静止，恢复时重置时间基准继续游。
+  const shouldMove = !S.paused && !dockCollapsed && !reducedMotion();
+  if (shouldMove) {
+    petFish.start();
+    startTankSwim();
+  } else {
+    petFish.stop();
+    stopTankSwim();
+  }
+}
+
+// 提醒闪烁只由 overtime 状态驱动，主进程侧同样幂等，杜绝重复定时器。
+function syncFlash() {
+  const want = Boolean(S.overtime);
+  if (want === flashActive) return;
+  flashActive = want;
+  try {
+    if (want) window.siliconFish?.startFlash();
+    else window.siliconFish?.stopFlash();
+  } catch (_) {}
+}
+
+// 收起鱼缸等场景需要无视状态机直接关闭闪烁（如超时后返回缸内）。
+function forceFlashOff() {
+  flashActive = false;
+  try { window.siliconFish?.stopFlash(); } catch (_) {}
+}
+
+// ── 视图切换 ────────────────────────────────────────────────────
 function openTask() {
   document.body.classList.remove('pet-mode', 'timer-mode', 'idle-mode');
   document.body.classList.add('editor-mode');
@@ -70,9 +188,18 @@ function openTask() {
   setDockAllowed(DOCKABLE_PHASES.has(S.phase));
   if (!S.bootDone) {
     bootSeq();
-  } else if (S.phase === 'timer' || S.phase === 'overtime' || S.phase === 'complete') {
+    return;
+  }
+  if (S.phase === 'timer' || S.phase === 'overtime' || S.phase === 'complete') {
     showScr(S.phase);
-    if (S.phase === 'timer') updateTimerUI();
+    if (S.phase === 'timer' || S.phase === 'overtime') {
+      // 重新打开任务舱时按当前真实状态全量重绘，清掉收起期间的旧画面。
+      if (S.phase === 'overtime') {
+        const otName = Q('#otName');
+        if (otName && S.steps[S.curStep]) otName.textContent = S.steps[S.curStep].name;
+      }
+      syncTank();
+    }
   } else {
     goInput();
   }
@@ -84,18 +211,13 @@ function closeTask() {
   window.siliconFish?.setWindowMode('compact');
   Q('#taskView').style.display = 'none';
   Q('#petView').style.display = 'flex';
-  try { window.siliconFish?.stopFlash(); } catch (_) {}
+  // 鱼缸视图下不保留提醒闪烁；回到缸内由真实状态决定鱼的动作。
+  forceFlashOff();
   setDockAllowed(true);
-  startPet();
+  // 若正在环节翻页时收起任务舱，取消翻页，避免其回调在鱼缸视图里偷换环节。
+  petFish?.cancelFlip();
   updatePetBubble();
-}
-
-function startPet() {
-  try {
-    if (!petFish) petFish = new PixelFish('petFishCanvas');
-    if (!S.overtime) petFish.setMood(S.paused ? 'worried' : 'swim');
-    if (!petFish.running) petFish.start();
-  } catch (_) {}
+  applyFishMotion();
 }
 
 function updatePetBubble() {
@@ -111,15 +233,38 @@ function updatePetBubble() {
   }
 }
 
+// ── 缩放与贴边 ──────────────────────────────────────────────────
 function updateWindowScale() {
   const scale = Math.min(window.innerWidth / 440, window.innerHeight / 570);
   document.documentElement.style.setProperty('--ui-scale', String(scale));
+  scheduleCanvasResize();
+}
+
+function scheduleCanvasResize() {
+  if (resizeFrame) cancelAnimationFrame(resizeFrame);
+  resizeFrame = requestAnimationFrame(() => {
+    resizeFrame = null;
+    // 合并连续 resize 事件：画布后备像素按新尺寸等比重建并重绘，轮次内不产生新对象。
+    try { petFish?.resizeToCss(); } catch (_) {}
+    try { celebrateFish?.resizeToCss(); } catch (_) {}
+  });
 }
 
 function applyDockState(state) {
   document.body.classList.toggle('dock-collapsed', Boolean(state?.collapsed));
   document.body.classList.toggle('dock-left', state?.side === 'left');
   document.body.classList.toggle('dock-right', state?.side === 'right');
+  if (state?.collapsed) {
+    // 收起：冻结鱼与巡游，停止一切活动绘制。
+    petFish?.stop();
+    stopTankSwim();
+  } else {
+    // 展开：按真实剩余比例立即重绘，再决定是否恢复运动。
+    try { petFish?.resizeToCss(); } catch (_) {}
+    if (S.timerTotal > 0) snapWaterTo(currentRatio() * 100);
+    applyFishMotion();
+    syncTank();
+  }
 }
 
 function setupWindowResizeHandles() {
@@ -154,15 +299,19 @@ function setupWindowResizeHandles() {
   });
 }
 
+// ── 缸内巡游（唯一一条巡游 rAF，可暂停可恢复） ─────────────────
 function startTankSwim() {
-  if (swimFrame) cancelAnimationFrame(swimFrame);
+  if (swimFrame || reducedMotion()) return;
   swimState.lastTime = performance.now();
   swimState.nextTurnAt = swimState.lastTime + 1800;
 
   const swim = (now) => {
     const lane = Q('#fishSwimLane');
     const scene = Q('#tankScene');
-    if (!lane || !scene) return;
+    if (!lane || !scene) {
+      swimFrame = null;
+      return;
+    }
 
     const dt = Math.min(40, now - swimState.lastTime) / 1000;
     swimState.lastTime = now;
@@ -203,6 +352,14 @@ function startTankSwim() {
   swimFrame = requestAnimationFrame(swim);
 }
 
+function stopTankSwim() {
+  if (swimFrame) {
+    cancelAnimationFrame(swimFrame);
+    swimFrame = null;
+  }
+}
+
+// ── 空闲提醒 ────────────────────────────────────────────────────
 function showIdleReminder() {
   const currentStep = S.steps[S.curStep];
   if (idleReminderTimer) clearTimeout(idleReminderTimer);
@@ -213,7 +370,7 @@ function showIdleReminder() {
   Q('#idleReminder').style.display = 'flex';
   document.body.classList.add('idle-alert');
   Q('#tankScene').classList.add('is-alert');
-  try { petFish?.setMood('angry'); sound.idleReminder(); } catch (_) {}
+  try { petFish?.setMood('angry'); petFish?.start(); sound.idleReminder(); } catch (_) {}
   idleReminderTimer = setTimeout(() => hideIdleReminder(false), 10000);
 }
 
@@ -226,11 +383,13 @@ function hideIdleReminder(playClick = true) {
   Q('#tankScene').classList.remove('is-alert');
   try {
     sound.stopIdleReminder();
-    petFish?.setMood(S.overtime ? 'angry' : S.paused ? 'worried' : 'swim');
     if (playClick) sound.click();
   } catch (_) {}
+  // 回到由真实计时状态决定的姿态，而不是各自猜测。
+  applyFishMotion();
 }
 
+// ── 开机与表单流程 ──────────────────────────────────────────────
 function bootSeq() {
   S.bootDone = true;
   showScr('boot');
@@ -388,98 +547,87 @@ function renderAlloc() {
   Q('#allocLeft').textContent = Math.max(0, S.totalMin - used);
 }
 
+// ── 计时核心 ────────────────────────────────────────────────────
+// 全局只建一条 1 秒间隔，靠状态门控，反复暂停/继续、快速切步骤都不会新增定时器。
+function ensureTicker() {
+  if (tickerStarted) return;
+  tickerStarted = true;
+  S.iv = setInterval(() => {
+    // 没有进行中的环节（重置后、编辑表单中）时完全空转，不触碰任何绘制对象。
+    if (S.phase !== 'timer' || S.paused || S.overtime || S.timerTotal <= 0) return;
+    S.timerSec -= 1;
+    const step = S.steps[S.curStep];
+    if (step) step.actualSec = S.timerTotal - S.timerSec;
+    syncTank();
+    if (S.timerSec <= 60 && S.timerSec > 0) {
+      try { sound.tick(); } catch (_) {}
+    }
+    if (S.timerSec <= 0) handleOT();
+  }, 1000);
+}
+
 function startTimer() {
   document.body.classList.remove('editor-mode', 'pet-mode', 'idle-mode');
   document.body.classList.add('timer-mode');
   window.siliconFish?.setWindowMode('compact');
-  showScr('timer');
   S.curStep = 0;
-  mainFish = petFish;
   try {
     if (!celebrateFish) celebrateFish = new PixelFish('fishCelebrate');
   } catch (_) {}
   Q('#collapseBtn').onclick = closeTask;
+  ensureTicker();
   startStep();
 }
 
+// 进入某个环节：先一次性落定全部计时状态，再统一同步所有视觉元素。
 function startStep() {
   const step = S.steps[S.curStep];
   if (!step) {
     allDone();
     return;
   }
-  try { window.siliconFish?.stopFlash(); } catch (_) {}
-  showScr('timer');
+  petFish?.cancelFlip();
   S.overtime = false;
   S.timerSec = Math.max(1, step.plannedMin) * 60;
   S.timerTotal = S.timerSec;
   S.paused = false;
+  showScr('timer');
   Q('#btnTmPause').textContent = '暂停';
   Q('#btnTmPrev').style.visibility = S.curStep > 0 ? 'visible' : 'hidden';
-  try { petFish?.setMood('swim'); petFish?.start(); sound.stepStart(); } catch (_) {}
-  updateTimerUI();
+  try { sound.stepStart(); } catch (_) {}
+  ensureTicker();
+  snapWaterTo(100);
+  syncTank();
   renderDots();
-  if (S.iv) clearInterval(S.iv);
-  S.iv = setInterval(() => {
-    if (S.paused || S.overtime) return;
-    S.timerSec -= 1;
-    S.steps[S.curStep].actualSec = S.timerTotal - S.timerSec;
-    updateTimerUI();
-    updatePetBubble();
-    if (S.timerSec <= 60 && S.timerSec > 0) {
-      try { sound.tick(); } catch (_) {}
-    }
-    if (S.timerSec <= 0) handleOT();
-  }, 1000);
-  Q('#btnTmPause').onclick = togglePause;
-  Q('#btnTmDone').onclick = markDone;
-  Q('#btnTmPrev').onclick = prevStep;
-  Q('#tmTime').onclick = togglePause;
+  try { petFish?.start(); } catch (_) {}
 }
 
-function updateTimerUI() {
-  const ratio = S.timerTotal > 0 ? Math.max(0, Math.min(1, S.timerSec / S.timerTotal)) : 1;
-  const time = Q('#tmTime');
-  const bar = Q('.tm-bar');
-  time.textContent = fmt(S.timerSec);
-  time.classList.remove('w','d');
-  bar.classList.remove('w','d');
-  if (S.timerSec <= 0 || ratio <= 0.1) {
-    time.classList.add('d');
-    bar.classList.add('d');
-  } else if (ratio <= 0.33) {
-    time.classList.add('w');
-    bar.classList.add('w');
-  }
-  Q('#tmFill').style.width = `${ratio * 100}%`;
-  Q('#waterFill').style.height = `${ratio * 100}%`;
+function goToStep(index) {
+  if (index === S.curStep || index < 0 || index >= S.steps.length) return;
+  petFish?.cancelFlip();
   const step = S.steps[S.curStep];
-  if (step) {
-    Q('#tmNum').textContent = String.fromCharCode(0x2460 + Math.min(S.curStep, 19));
-    Q('#tmName').textContent = step.name;
-  }
-  const status = Q('#tmStatus');
-  if (S.paused) status.textContent = '已暂停，点击时间继续';
-  else if (S.timerSec <= 0) status.textContent = '已超时';
-  else if (S.timerSec <= 60) status.textContent = `还剩 ${S.timerSec} 秒`;
-  else status.textContent = '水位代表当前环节剩余时间';
-  Q('#tankScene').classList.toggle('is-worried', S.paused || ratio <= 0.1);
+  if (step) step.actualSec = S.timerTotal - Math.max(0, S.timerSec);
+  S.curStep = index;
+  startStep();
 }
 
 function togglePause() {
+  if (S.overtime) return;
   S.paused = !S.paused;
   Q('#btnTmPause').textContent = S.paused ? '继续' : '暂停';
-  try { petFish?.setMood(S.paused ? 'worried' : 'swim'); sound.click(); } catch (_) {}
-  updateTimerUI();
-  updatePetBubble();
+  try { sound.click(); } catch (_) {}
+  // 同一入口同时冻结/恢复水位读数、鱼身、气泡与巡游。
+  syncTank();
 }
 
 function markDone() {
   sc();
-  if (S.iv) clearInterval(S.iv);
-  try { window.siliconFish?.stopFlash(); } catch (_) {}
+  const step = S.steps[S.curStep];
+  if (step) step.actualSec = S.timerTotal - Math.max(0, S.timerSec);
   S.overtime = false;
-  S.steps[S.curStep].actualSec = S.timerTotal - Math.max(0, S.timerSec);
+  syncFlash();
+  // 翻页期间停止常态绘制，翻页结束（或被取消）后在新环节统一重绘。
+  petFish?.stop();
   petFish?.pageFlip(() => {
     S.curStep += 1;
     startStep();
@@ -488,14 +636,13 @@ function markDone() {
 
 function prevStep() {
   if (S.curStep <= 0) return;
-  if (S.iv) clearInterval(S.iv);
   sa();
-  S.curStep -= 1;
-  startStep();
+  goToStep(S.curStep - 1);
 }
 
 function renderDots() {
   const container = Q('#stepDots');
+  if (!container) return;
   container.innerHTML = S.steps.map((step, index) => {
     let className = 'wait';
     if (index < S.curStep) className = 'done';
@@ -503,14 +650,7 @@ function renderDots() {
     return `<button class="step-dot ${className}" data-i="${index}" data-label="${index + 1}" title="${esc(step.name)}，${step.plannedMin}分钟"></button>`;
   }).join('');
   container.querySelectorAll('.step-dot').forEach((dot) => {
-    dot.onclick = () => {
-      const index = Number(dot.dataset.i);
-      if (index === S.curStep) return;
-      if (S.iv) clearInterval(S.iv);
-      S.steps[S.curStep].actualSec = S.timerTotal - Math.max(0, S.timerSec);
-      S.curStep = index;
-      startStep();
-    };
+    dot.onclick = () => goToStep(Number(dot.dataset.i));
   });
 }
 
@@ -519,10 +659,12 @@ function handleOT() {
   S.overtime = true;
   S.paused = false;
   showScr('overtime');
-  try { window.siliconFish?.startFlash(); sound.alarm(); petFish?.setMood('angry'); } catch (_) {}
-  Q('#otName').textContent = S.steps[S.curStep].name;
+  try { sound.alarm(); } catch (_) {}
+  const otName = Q('#otName');
+  if (otName && S.steps[S.curStep]) otName.textContent = S.steps[S.curStep].name;
+  // 闪烁、鱼姿态、水位（比例为 0）由 syncTank 一次性对齐。
+  syncTank();
   Q('#btnOtDone').onclick = () => {
-    try { window.siliconFish?.stopFlash(); } catch (_) {}
     sb();
     markDone();
   };
@@ -533,23 +675,37 @@ function handleOT() {
 }
 
 function addOvertime(minutes) {
+  // 加时后总预算与剩余秒数同时更新，比例立刻反映新预算；
+  // 水位瞬时归位、鱼身恢复游动、闪烁同步关闭，三者不再各走各的。
   S.timerSec = minutes * 60;
   S.timerTotal += minutes * 60;
   S.steps[S.curStep].plannedMin += minutes;
   S.overtime = false;
-  try { window.siliconFish?.stopFlash(); petFish?.setMood('swim'); } catch (_) {}
+  S.paused = false;
   Q('#otCustom').value = '';
   sc();
   showScr('timer');
-  updateTimerUI();
+  Q('#btnTmPause').textContent = '暂停';
+  const ratio = currentRatio();
+  snapWaterTo(ratio * 100);
+  syncTank();
 }
 
 function allDone() {
   showScr('complete');
-  if (S.iv) clearInterval(S.iv);
-  S.iv = null;
-  try { window.siliconFish?.stopFlash(); sound.victory(); celebrateFish?.setMood('celebrate'); celebrateFish?.start(); petFish?.setMood('celebrate'); } catch (_) {}
-  Q('#waterFill').style.height = '100%';
+  S.overtime = false;
+  S.paused = false;
+  try { sound.victory(); } catch (_) {}
+  syncFlash();
+  snapWaterTo(100);
+  try {
+    // complete 屏从隐藏变为可见后画布才有真实 CSS 尺寸，先等一帧再按比例重建像素。
+    requestAnimationFrame(() => { try { celebrateFish?.resizeToCss(); } catch (_) {} });
+    celebrateFish?.setMood('celebrate');
+    celebrateFish?.start();
+    petFish?.setMood('celebrate');
+    petFish?.start();
+  } catch (_) {}
   const planned = S.steps.reduce((total, step) => total + step.plannedMin, 0);
   const actual = Math.round(S.steps.reduce((total, step) => total + step.actualSec, 0) / 60);
   Q('#cpStats').innerHTML = S.steps.map((step, index) => {
@@ -566,8 +722,8 @@ function allDone() {
 }
 
 function resetAll() {
-  if (S.iv) clearInterval(S.iv);
-  try { window.siliconFish?.stopFlash(); } catch (_) {}
+  petFish?.cancelFlip();
+  forceFlashOff();
   Object.assign(S, {
     phase: '',
     taskName: '',
@@ -579,12 +735,13 @@ function resetAll() {
     timerSec: 0,
     timerTotal: 0,
     paused: false,
-    iv: null,
     overtime: false,
   });
-  try { petFish?.setMood('swim'); celebrateFish?.stop(); } catch (_) {}
-  Q('#waterFill').style.height = '100%';
-  Q('#tankScene').classList.remove('is-worried');
+  try { celebrateFish?.stop(); } catch (_) {}
+  snapWaterTo(100);
+  Q('#tankScene')?.classList.remove('is-worried', 'is-alert');
+  document.body.classList.remove('is-paused', 'idle-alert');
+  applyFishMotion();
   updatePetBubble();
 }
 
@@ -643,8 +800,12 @@ function init() {
   window.siliconFish?.onIdleReminder(showIdleReminder);
   window.siliconFish?.onDockState(applyDockState);
   setDockAllowed(true);
-  startPet();
-  startTankSwim();
+  try {
+    petFish = new PixelFish('petFishCanvas');
+    petFish.setMood('swim');
+    if (!reducedMotion()) petFish.start();
+  } catch (_) {}
+  if (!reducedMotion()) startTankSwim();
 }
 
 document.addEventListener('DOMContentLoaded', init);

@@ -14,7 +14,7 @@
     position: fixed; top: 0; left: 0; width: 100%; height: 100%;
     pointer-events: none;
   }
-  /* 四角红色像素三角 */
+  /* 四角黑白像素三角，沿用整机 1-bit 语言，超时仅做反相闪烁 */
   .corner {
     position: absolute;
     width: 60px; height: 60px;
@@ -27,15 +27,6 @@
   .bottom-left  { bottom: 16px; left: 16px; transform: rotate(-90deg); }
   .bottom-right { bottom: 16px; right: 16px; transform: rotate(180deg); }
 
-  /* 像素三角 — 用 box-shadow 模拟 */
-  .pixel-tri {
-    width: 0; height: 0;
-    image-rendering: pixelated;
-    filter: drop-shadow(0 0 8px rgba(255,0,110,0.9))
-            drop-shadow(0 0 16px rgba(255,0,110,0.6))
-            drop-shadow(0 0 24px rgba(255,0,110,0.4));
-  }
-  /* 用 Canvas 绘制像素三角 */
   canvas {
     width: 60px; height: 60px;
     image-rendering: pixelated;
@@ -50,10 +41,9 @@
   <div class="corner bottom-right"><canvas id="c4" width="20" height="20"></canvas></div>
 </div>
 <script>
-  // 绘制像素三角
+  // 黑白像素三角：棋盘填充 + 墨色描边，保持 1-bit 颗粒。
   function drawPixelTri(ctx, w, h, color) {
     ctx.fillStyle = color;
-    // 画一个阶梯状像素三角
     const c = w / 2;
     for (let y = 0; y < h; y++) {
       const rowWidth = Math.floor((y / h) * w);
@@ -64,8 +54,7 @@
         }
       }
     }
-    // 边框线
-    ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+    ctx.strokeStyle = '#f7f7f2';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(c, 0);
@@ -78,10 +67,9 @@
   const canvases = ['c1','c2','c3','c4'].map(id => document.getElementById(id));
   const ctxs = canvases.map(c => c.getContext('2d'));
 
-  // 绘制所有三角
   canvases.forEach((c, i) => {
     c.width = 20; c.height = 20;
-    drawPixelTri(ctxs[i], 20, 20, '#ff006e');
+    drawPixelTri(ctxs[i], 20, 20, '#f7f7f2');
   });
 
   // 监听闪烁

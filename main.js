@@ -236,6 +236,8 @@ function createFlashWindow() {
 
 function startFlash() {
   if (!flashWindow) createFlashWindow();
+  // 幂等：重复进入超时不会叠加闪烁定时器，频率始终稳定在 500ms。
+  if (flashTimer) return;
   flashWindow.show();
   flashWindow.webContents.send('flash-toggle', true);
   let v = true;

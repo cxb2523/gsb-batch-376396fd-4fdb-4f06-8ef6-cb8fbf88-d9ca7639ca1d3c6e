@@ -4,8 +4,8 @@
   "description": "硅鱼时钟 — 住在透明像素鱼缸里的桌面任务计时器",
   "main": "main.js",
   "scripts": {
-    "start": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron .",
-    "dev": "./node_modules/electron/dist/Electron.app/Contents/MacOS/Electron . --dev"
+    "start": "electron .",
+    "dev": "electron . --dev"
   },
   "author": "",
   "license": "MIT",
