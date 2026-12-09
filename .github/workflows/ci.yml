@@ -1,0 +1,77 @@
+# Typecheck, tests and the end-to-end smoke render on Linux and macOS, with ffmpeg from the system package manager.
+# No Remotion and no Whisper are installed: this checks the default, free install a new user gets.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        node: ['22']
+        include:
+          - os: ubuntu-latest
+            node: '24'
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - name: Install ffmpeg (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Install ffmpeg (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
+
+      - name: Versions
+        run: |
+          node --version
+          npm --version
+          ffmpeg -hide_banner -version | head -n 1
+          ffprobe -hide_banner -version | head -n 1
+
+      - name: Install
+        run: npm ci
+
+      - name: Prerequisite check (npm run doctor)
+        run: npm run doctor
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Tests
+        run: npm test
+
+      - name: Smoke test (render 4 s with graphics and captions, check the file)
+        run: npm run smoke
+
+      - name: Build the editor
+        run: npm run build
+
+      - name: Licence tables match the lock files
+        run: node scripts/licenses.mjs --check
+
+      - name: Privacy scan of the publishable files
+        run: node scripts/privacy-scan.mjs

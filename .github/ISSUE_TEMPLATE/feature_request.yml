@@ -1,0 +1,26 @@
+name: Feature request
+description: Suggest a new graphic, caption style, effect, tool or improvement.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do?
+      description: The editing task or problem, in your own words. Why is it hard today?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: How it could work, in the editor and/or as an MCP tool. A reference picture you made yourself helps.
+  - type: checkboxes
+    id: free
+    attributes:
+      label: Keeping Studio free
+      options:
+        - label: My idea does not need a paid or copyleft component, or I explain below how it could be optional.
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else

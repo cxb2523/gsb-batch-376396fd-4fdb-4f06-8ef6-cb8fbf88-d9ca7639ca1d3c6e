@@ -1,0 +1,36 @@
+{
+  "about": "The edit an AI agent would make, written down as MCP tool calls. `npm run example` replays them through the real MCP server (mcp/index.ts). {{dir}} is this folder, {{source}} the generated clip, {{output}} the output folder. Times are TIMELINE seconds after the pauses are cut (14 s source -> about 11.4 s), except in captions.srt, which uses source seconds.",
+  "steps": [
+    {"tool": "capabilities", "args": {}},
+    {"tool": "projects", "args": {"action": "create", "name": "Example: first edit", "preset": "lecture"}},
+    {"tool": "import_media", "args": {"paths": ["{{source}}"], "addToTimeline": true, "agent": "cut"}},
+    {"tool": "remove_silences", "args": {"noiseDb": -35, "minDuration": 0.7, "padding": 0.15, "agent": "cut"}},
+    {"tool": "import_srt", "args": {"path": "{{dir}}/captions.srt", "agent": "subs"}},
+    {"tool": "edit", "args": {"agent": "subs", "ops": [
+      {"type": "set_caption_style", "patch": {"preset": "karaoke", "size": 58, "y": 0.87}}
+    ]}},
+    {"tool": "edit", "args": {"agent": "color", "ops": [
+      {"type": "set_lut", "lut": {"id": "warm-commercial", "intensity": 0.5}},
+      {"type": "set_color", "patch": {"contrast": 1.08, "saturation": 1.1, "vignette": 0.25}}
+    ]}},
+    {"tool": "edit", "args": {"agent": "brand", "ops": [
+      {"type": "add_overlay", "overlay": {"type": "title", "start": 0, "end": 2.6, "text": "Your first edit", "subtitle": "Studio example project", "animation": "pop"}},
+      {"type": "add_overlay", "overlay": {"type": "progress", "start": 0, "end": 11.4, "size": 10}}
+    ]}},
+    {"tool": "edit", "args": {"agent": "motion", "ops": [
+      {"type": "add_overlay", "overlay": {"type": "shape", "shape": "circle", "start": 3.4, "end": 6.4, "x": 0.76, "y": 0.5, "w": 0.4, "h": 0.72, "color": "#ffd400"}},
+      {"type": "add_overlay", "overlay": {"type": "counter", "start": 3.6, "end": 7.0, "from": 0, "to": 100, "suffix": "%", "text": "drawn without a browser", "x": 0.3, "y": 0.28, "size": 120}},
+      {"type": "add_overlay", "overlay": {"type": "kinetic", "start": 8.2, "end": 11.4, "text": "Free and\n*open* *source*", "x": 0.3, "y": 0.3, "size": 110}}
+    ]}},
+    {"tool": "edit", "args": {"agent": "zoom", "ops": [
+      {"type": "add_zoom", "start": 7.4, "end": 10.2, "x": 0.76, "y": 0.5, "scale": 1.25}
+    ]}},
+    {"tool": "add_sfx", "args": {"id": "soft-pad", "start": 0, "volume": 0.15, "agent": "mix"}},
+    {"tool": "add_sfx", "args": {"id": "pop", "start": 3.4, "agent": "mix"}},
+    {"tool": "add_sfx", "args": {"id": "ding", "start": 8.2, "agent": "mix"}},
+    {"tool": "qa_check", "args": {"agent": "qa"}},
+    {"tool": "view_frame", "args": {"time": 4.6, "mode": "render", "agent": "qa"}, "saveImage": "frame-4.6s.jpg"},
+    {"tool": "view_sheet", "args": {"count": 8, "agent": "qa"}, "saveImage": "contact-sheet.jpg"},
+    {"tool": "export_video", "args": {"output": "{{output}}/first-edit.mp4", "engine": "ffmpeg", "agent": "claude"}, "waitForExport": true}
+  ]
+}

@@ -1,0 +1,72 @@
+name: Bug report
+description: Something does not work as the documentation says.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please check `docs/troubleshooting.md` in the repository first.
+        Security problems: do not file them here, see SECURITY.md.
+        Remove names, paths and anything else you do not want to publish from logs and screenshots.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Ideally with the example project (`npm run example`) or footage generated with ffmpeg.
+      placeholder: |
+        1. npm start
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `npm run doctor`
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Linux
+        - Windows (WSL)
+        - Windows (native)
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where does it happen?
+      multiple: true
+      options:
+        - Install / npm start
+        - Editor (browser)
+        - MCP server / AI agent
+        - Export / rendering
+        - Graphics or captions
+        - npm run example
+        - Optional Remotion renderer
+        - Optional Whisper captions
+        - Documentation
+  - type: input
+    id: client
+    attributes:
+      label: MCP client, if an agent is involved
+      placeholder: e.g. Claude Code 2.x
+  - type: textarea
+    id: logs
+    attributes:
+      label: Server output or error messages
+      render: text

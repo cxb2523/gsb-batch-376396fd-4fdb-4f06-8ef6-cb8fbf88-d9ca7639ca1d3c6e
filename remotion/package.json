@@ -1,0 +1,15 @@
+{
+  "name": "studio-remotion-renderer",
+  "version": "0.2.0",
+  "private": true,
+  "description": "OPTIONAL Remotion renderer for Studio. Not installed by default. Install with `npm run remotion:install` in the repository root. Our code in this folder is MIT; the Remotion packages it installs are NOT MIT-licensed: free for individuals and companies of up to three people, paid company licence above that - see https://www.remotion.dev/docs/license",
+  "license": "MIT",
+  "dependencies": {
+    "@remotion/bundler": "4.0.543",
+    "@remotion/lottie": "4.0.543",
+    "@remotion/player": "4.0.543",
+    "@remotion/renderer": "4.0.543",
+    "lottie-web": "5.13.0",
+    "remotion": "4.0.543"
+  }
+}

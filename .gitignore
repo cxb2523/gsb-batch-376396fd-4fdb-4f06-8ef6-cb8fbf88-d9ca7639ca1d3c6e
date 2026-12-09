@@ -1,0 +1,18 @@
+node_modules/
+dist/
+studio-data/
+.cache/
+logs/
+__pycache__/
+*.pyc
+*.log
+.DS_Store
+.env
+.env.local
+# local files used only to prepare the open-source release; never publish them
+opencode.json
+run-oss.sh
+OSS_BRIEF.md
+run-oss2.sh
+examples/*/media/
+examples/*/output/

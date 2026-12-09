@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "include": [
+    "remotion",
+    "shared"
+  ],
+  "exclude": [
+    "remotion/node_modules"
+  ]
+}
